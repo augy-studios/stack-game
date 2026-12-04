@@ -317,6 +317,25 @@ body {
 .round-btn:hover { transform: translateY(-1px); }
 .round-btn svg { width: 26px; height: 26px; }
 
+/* The pause button, for a touch screen only: a keyboard has no use for it
+   and a mouse can always reach the tray. It takes the bottom right corner,
+   under the thumb, in the brand colour so it is easy to find, and start
+   again moves over next to back. */
+.pause-btn { display: none; }
+@media (pointer: coarse) {
+  .play-controls {
+    justify-content: flex-start;
+    gap: 12px;
+  }
+  .pause-btn {
+    display: inline-flex;
+    margin-left: auto;
+    background: var(--brand-fill);
+    border-color: transparent;
+    color: var(--on-brand);
+  }
+}
+
 .toast {
   position: fixed;
   z-index: 1100;

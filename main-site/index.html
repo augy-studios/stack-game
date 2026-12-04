@@ -163,13 +163,17 @@
         <span class="pause-sub">Tap to carry on</span>
     </button>
 
-    <!-- During a game: back to the start panel, and start again. -->
+    <!-- During a game: back to the start panel, start again, and on a touch
+         screen a pause button in the corner. -->
     <div class="play-controls hidden" id="playControls">
         <button class="round-btn" id="backBtn" type="button" aria-label="Back to the start" title="Back to the start">
             <span data-icon="back"></span>
         </button>
         <button class="round-btn" id="restartBtn" type="button" aria-label="Start again" title="Start again">
             <span data-icon="refresh"></span>
+        </button>
+        <button class="round-btn pause-btn" id="pauseBtn" type="button" aria-label="Pause" title="Pause">
+            <span data-icon="pause"></span>
         </button>
     </div>
 
