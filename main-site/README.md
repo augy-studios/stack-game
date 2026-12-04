@@ -60,6 +60,12 @@ keeps rising for as long as the run lasts. From a few perfects in a row, each
 perfect also grows the slab back towards full size, on a side the seed
 picks. The slab swings faster with every layer.
 
+**Pausing.** A game pauses by itself when its tab is hidden or a window
+opens over it. On a touch screen there is also a pause button in the
+bottom right corner, in the brand colour, with back and start again
+side by side in the bottom left; with a mouse or keyboard the button is
+not shown and those two keep a corner each. Tap anywhere to carry on.
+
 **The water** starts below the island and rises for the whole game, slowly
 at first and faster all the time. When it is over the top of the tower, the
 game is over. It sloshes louder the closer it gets to the layer being built,

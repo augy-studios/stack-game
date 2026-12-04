@@ -870,6 +870,7 @@ export function initGame({ onRace }) {
     onTap();
   });
   $("pauseVeil").addEventListener("click", onTap);
+  $("pauseBtn").addEventListener("click", pause);
   $("backBtn").addEventListener("click", back);
   $("restartBtn").addEventListener("click", () => {
     abandon();
