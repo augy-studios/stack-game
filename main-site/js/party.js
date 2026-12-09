@@ -1,4 +1,9 @@
-// Races on one network, per STUN-p2p-spec.md, over js/net.js.
+// Races, per STUN-p2p-spec.md with the relay fallback from
+// CFTURN-p2p-spec.md, over js/net.js.
+//
+// A guest tries the direct path first. If that reports unreachable, it tries
+// once more through a Cloudflare TURN relay, and remembers for this tab that
+// the code needed it, so a reconnect goes straight to the relay.
 //
 // One device hosts with a six character code, a link or a QR code; up to
 // seven others join. When the host starts a race, every device builds its
@@ -19,7 +24,10 @@
 //   host to guest   state { v, phase, race, startIn, players, you },
 //                   full, old
 
-import { Host, Guest, generateCode, normaliseCode, isValidCode, CODE_LENGTH, PROTOCOL_VERSION } from "./net.js";
+import {
+  Host, Guest, generateCode, normaliseCode, isValidCode, CODE_LENGTH, PROTOCOL_VERSION,
+  getRelayIceServers, RELAY_TIMEOUT_MS,
+} from "./net.js";
 import { qrToSvg } from "./qr.js";
 import { newSeed, cleanSeed } from "./seed.js";
 import { cleanDifficulty, cleanTurn, cleanGameLimit, difficultyOf, describeTurn, describeGame } from "./rules.js";
@@ -30,6 +38,8 @@ import { startRace, setRaceHooks, menuSettings, showMenu, enterParty, busy, toas
 const HOST_CODE_KEY = "uwustack.hostCode";
 const LAST_CODE_KEY = "uwustack.lastCode";
 const CLIENT_KEY = "uwustack.partyClient";
+const RELAY_KEY = "uwustack.relayCode"; // sessionStorage: the code that last needed the relay
+const PREFETCH_AFTER_MS = 5000;
 const MAX_GUESTS = 7;
 const COUNTDOWN_MS = 3500;
 const STALE_MS = 2000;
@@ -52,6 +62,32 @@ const P = {
   joined: 0, // guest: the round this device is playing
   lastState: 0,
   retriedTaken: false,
+  relay: false, // guest: this attempt goes through the relay
+};
+
+// The guest's relay fallback.
+let attemptSeq = 0; // bumped by every attempt and by leaving, to spot stale ones
+let prefetch = null; // a getRelayIceServers() promise started early
+let prefetchTimer = null;
+
+const session = {
+  get(key) {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      sessionStorage.setItem(key, value);
+    } catch {}
+  },
+  remove(key) {
+    try {
+      sessionStorage.removeItem(key);
+    } catch {}
+  },
 };
 
 let beat = null;
@@ -160,7 +196,8 @@ function statusText() {
   const guests = P.host ? P.host.links.size : 0;
   switch (P.status) {
     case "connecting":
-      return P.role === "host" ? "Getting a code." : "Connecting.";
+      if (P.role === "host") return "Getting a code.";
+      return P.relay ? "Trying another route..." : "Connecting.";
     case "waiting":
       return "Waiting for players to join.";
     case "connected":
@@ -174,7 +211,7 @@ function statusText() {
     case "dropped":
       return "The connection to the host dropped.";
     case "unreachable":
-      return "Could not reach the other device. Both have to be on the same network: join the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen.";
+      return "Could not reach the other device. Try joining the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen.";
     case "stale":
       return "The connection looks stale. Waiting to hear from the host.";
     default:
@@ -355,7 +392,9 @@ function clientId() {
   return id;
 }
 
-async function join(input) {
+// `forceRelay` skips the direct attempt. For testing the relay on purpose:
+// open a join link with &relay=1, as in /join?id=CODE&relay=1.
+async function join(input, { forceRelay = false } = {}) {
   const code = normaliseCode(input);
   if (!isValidCode(code)) {
     P.status = "error";
@@ -365,7 +404,6 @@ async function join(input) {
     setTimeout(() => $("joinInput").classList.remove("shake"), 320);
     return;
   }
-  P.guest?.close();
   P.role = "guest";
   P.code = code;
   P.me = null;
@@ -373,33 +411,100 @@ async function join(input) {
   P.players = new Map();
   P.phase = "lobby";
   P.race = null;
+  holdScreen();
+  // Skip the direct attempt if this code needed the relay last time.
+  const relayFirst = forceRelay || session.get(RELAY_KEY) === code;
+  await attempt(relayFirst ? "relay" : "direct");
+}
+
+async function attempt(mode) {
+  const seq = ++attemptSeq;
+  clearTimeout(prefetchTimer);
+  const old = P.guest;
+  P.guest = null; // first, so the old one's closing status is ignored
+  old?.close();
+  P.relay = mode === "relay";
+  P.message = "";
+
+  if (!P.relay) prefetch = null; // only this attempt's own warm-up counts
+
+  let iceServers; // undefined means STUN only
+  if (P.relay) {
+    P.status = "connecting";
+    render();
+    iceServers = await (prefetch || getRelayIceServers());
+    prefetch = null;
+    if (seq !== attemptSeq) return; // left, or joined again, meanwhile
+    if (!iceServers) {
+      // Relay unavailable: report it as the STUN-only build does.
+      P.status = "unreachable";
+      render();
+      return;
+    }
+  }
+
+  const code = P.code;
   const guest = new Guest();
   P.guest = guest;
   guest.addEventListener("status", ({ detail }) => {
-    if (guest !== P.guest) return;
-    P.status = detail.status;
-    P.message = detail.status === "error" ? detail.message : "";
-    if (detail.status === "connected") P.lastState = performance.now();
-    render();
+    if (guest !== P.guest) return; // a stale attempt
+    onGuestStatus(detail);
   });
-  guest.addEventListener("message", ({ detail: { message } }) => onGuestMessage(message));
+  guest.addEventListener("message", ({ detail: { message } }) => {
+    if (guest !== P.guest) return;
+    onGuestMessage(message);
+  });
   render();
-  holdScreen();
   try {
-    await guest.connect(code, { client: clientId(), name: myName() });
+    await guest.connect(code, { client: clientId(), name: myName() }, {
+      iceServers,
+      timeoutMs: P.relay ? RELAY_TIMEOUT_MS : undefined,
+    });
     store.set(LAST_CODE_KEY, code);
   } catch {
+    if (guest !== P.guest) return;
     P.status = "error";
     P.message = "Could not load pairing. Check your connection.";
     render();
   }
 }
 
+function onGuestStatus(detail) {
+  // Warm the relay credentials while a slow direct attempt is still going.
+  if (detail.status === "connecting" && !P.relay) {
+    clearTimeout(prefetchTimer);
+    const guest = P.guest;
+    prefetchTimer = setTimeout(() => {
+      if (!P.relay && P.guest === guest && guest.status === "connecting") prefetch = getRelayIceServers();
+    }, PREFETCH_AFTER_MS);
+  }
+
+  // One retry through the relay, never more. The user stays on
+  // "connecting" throughout; this unreachable is never shown.
+  if (detail.status === "unreachable" && !P.relay) {
+    attempt("relay");
+    return;
+  }
+
+  if (detail.status !== "connecting") clearTimeout(prefetchTimer);
+  if (detail.status === "connected") {
+    if (P.relay) session.set(RELAY_KEY, P.code);
+    else session.remove(RELAY_KEY);
+  }
+
+  P.status = detail.status;
+  P.message = detail.status === "error" ? detail.message : "";
+  if (detail.status === "connected") P.lastState = performance.now();
+  render();
+}
+
 function onGuestMessage(message) {
   if (message.type === "full") {
     P.status = "error";
     P.message = "This race is full.";
-    P.guest?.close();
+    const guest = P.guest;
+    P.guest = null; // first, so its closing status does not clear the message
+    guest?.close();
     render();
     return;
   }
@@ -456,14 +561,19 @@ function cleanRace(value) {
 
 function leave() {
   if (P.role === "guest") {
+    attemptSeq++;
+    clearTimeout(prefetchTimer);
+    prefetch = null;
     P.guest?.leave();
     store.remove(LAST_CODE_KEY);
+    session.remove(RELAY_KEY);
   }
   if (P.role === "host") stopHosting();
   P.guest = null;
   P.role = null;
   P.status = "idle";
   P.message = "";
+  P.relay = false;
   P.players = new Map();
   P.phase = "lobby";
   P.race = null;
@@ -551,6 +661,6 @@ export function initParty({ joinCode = null } = {}) {
   if (initial) $("joinInput").value = initial;
   if (joinCode && isValidCode(joinCode)) {
     openParty();
-    join(joinCode);
+    join(joinCode, { forceRelay: new URLSearchParams(location.search).get("relay") === "1" });
   }
 }

@@ -13,7 +13,7 @@ Live at <https://stack.uwuapps.org>. A PWA: once opened, it plays offline.
 | --- | --- |
 | `main-site/`, the PWA and its API (`main-site/api/`) | Vercel, root directory `main-site` |
 | Database, `uwustack_*` tables | The shared uwuapps Supabase project |
-| Races | Browser to browser over WebRTC. PeerJS's public broker introduces the devices; nothing of ours is in between |
+| Races | Browser to browser over WebRTC. PeerJS's public broker introduces the devices. When the direct path fails, a guest retries through a Cloudflare Realtime TURN relay, with short-lived credentials from `main-site/api/turn.js` |
 
 There is nothing on the VPS.
 
@@ -28,7 +28,8 @@ main-site/       the site Vercel deploys, including api/
 ```
 
 `docs/` holds `uwuapps-theme.md`, `uwuapps-retrofit-time-mode.md`,
-`update-bar-spec.md`, `edge-tray-spec.md` and `STUN-p2p-spec.md`.
+`update-bar-spec.md`, `edge-tray-spec.md`, `STUN-p2p-spec.md` and
+`CFTURN-p2p-spec.md`.
 `main-site/README.md` covers the app itself.
 
 ## First setup
@@ -36,9 +37,14 @@ main-site/       the site Vercel deploys, including api/
 1. Run every file in `migrations/`, in number order, in the Supabase SQL
    editor of the shared uwuapps project.
 2. On the Vercel project (root directory `main-site`), set the variables in
-   `main-site/.env.example`: `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`.
+   `main-site/.env.example`: `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`, and
+   for the race relay `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN` (best as
+   team-level shared variables linked to the project).
 3. Add the domain `stack.uwuapps.org` to the Vercel project.
-4. Deploy.
+4. In the Vercel project, **Firewall > Configure > New rule**: if Request Path
+   equals `/api/turn`, then Rate Limit keyed by IP, 30 requests per 60
+   seconds, action Deny (429). This is the relay's cost guard.
+5. Deploy.
 
 Without the variables the site still plays in full; the API answers
 `not_configured` and every game says it is not scored.

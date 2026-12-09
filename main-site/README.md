@@ -41,7 +41,7 @@ the browser and the server always agree on a game.
 | `replay.js` | The instant replay's controls. |
 | `shot.js` | A saved picture: the caption band along its bottom, and the download. |
 | `party.js` | Races on one network, on top of `net.js`. |
-| `net.js` | Pairing over PeerJS, STUN only, from `STUN-p2p-spec.md`, after uwuChess's. |
+| `net.js` | Pairing over PeerJS, from `STUN-p2p-spec.md`, after uwuChess's, with the Cloudflare TURN fallback from `CFTURN-p2p-spec.md`. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `tray.js` | The Edge Tray. |
 | `freecam.js` | The replay's free camera: drag, pinch and scroll to look round the tower. |
@@ -197,10 +197,33 @@ the same taps are always the same game.
 
 ## Races
 
-Per `STUN-p2p-spec.md`: STUN only, no TURN relay. **Every device has to be on
-the same network**: the same wifi, or one sharing a hotspot with the others.
-PeerJS loads from cdnjs only when somebody hosts or joins, and is never
-cached.
+Per `STUN-p2p-spec.md`, with the relay fallback from `CFTURN-p2p-spec.md`.
+A guest first tries the direct path over STUN, which works on the same wifi
+or a hotspot. If that cannot open within 15 seconds, the guest asks
+`/api/turn` for short-lived Cloudflare TURN credentials and tries once more
+through the relay (20 seconds), showing "Trying another route..." meanwhile.
+A code that needed the relay is remembered for the tab, so a reconnect goes
+straight to it. If the credentials cannot be had (endpoint off, rate limited,
+Cloudflare down), the guest sees the usual "Could not reach" message, as
+before. The host never uses the relay itself. PeerJS loads from cdnjs only
+when somebody hosts or joins, and is never cached; `/api/turn` is never
+cached either.
+
+**The relay.** `api/turn.js` answers only pages on this same site (plus any
+listed in `TURN_ALLOWED_ORIGINS`) and needs `CF_TURN_KEY_ID` and
+`CF_TURN_API_TOKEN`; without them it answers 503 and races stay STUN-only.
+Credentials last four hours. The per-IP limit is a Vercel Firewall rule (see
+the root README), not code. Cloudflare bills data it sends to clients past
+1,000 GB a month free; only sessions whose direct path failed use it, at
+roughly 80 MB per relayed guest-hour. Watch usage under Realtime in the
+Cloudflare dashboard. **Emergency stop**, fastest first: delete or regenerate
+the TURN key in Cloudflare (immediate), or set `TURN_DISABLED` in Vercel and
+redeploy. When relayed, Cloudflare carries the encrypted traffic and sees
+both devices' IP addresses, never the content.
+
+**Testing the relay.** Open `/join?id=CODE&relay=1` to skip the direct
+attempt, then check `chrome://webrtc-internals` or `about:webrtc`: the
+selected pair has a `relay` candidate.
 
 One device hosts with a six character code, a link (`/join?id=CODE`) or a
 QR code; up to seven others join. The host starts a race with the settings
