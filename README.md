@@ -58,10 +58,21 @@ new file with the next number. Each file is safe to run again.
 | --- | --- |
 | `001_uwustack_schema.sql` | Games (the start tickets), the leaderboard and its best and total views, the short replay links, rate limits, and the finish, submit and prune functions. |
 | `002_uwustack_tallest.sql` | The tallest-tower board: each name's highest tower. |
+| `003_uwugames_matchmaking.sql` | The matchmaking queue shared by every uwugames app. Already applied; safe to run again. |
+| `004_uwustack_match_skill.sql` | `uwustack_match_skill`: a browser's percentile on the best-score board, for online matches. Without it, searches run unrated. |
 
 Every table has row level security on with no policies. Only the service
 role key, used by the Vercel functions, can read or write, and only it can
 call the functions.
+
+## Online matches
+
+"Find a match" pairs strangers over the races' peer to peer pairing; see
+`main-site/README.md` for how. Skill comes from the browser's own games on the
+best-score board (migration 004), and the match window widens to anyone after
+30 seconds. Run migrations 003 and 004. **Add by hand in the Vercel Firewall**:
+a rule for `/api/match`, keyed by IP, 120 requests per 60 seconds, action
+Deny.
 
 ## Before every deploy
 

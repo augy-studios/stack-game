@@ -238,6 +238,26 @@ guest that reloads or drops rejoins with the same code.
 Each player's tower is an ordinary game: started online, it gets its own
 start ticket with the race's seed and can go on the leaderboard.
 
+## Online matches
+
+"Find a match" in the race panel pairs a player with strangers. They pick a
+size, 2 to 8 players (a host and up to seven guests, as for a race), and
+`js/matchmaking.js` polls `POST /api/match` about every two seconds. The
+queue is one table shared by every uwugames app (`uwugames_matchmaking`);
+only players who chose the same size are matched, by skill first. **Skill**
+is the browser's percentile (0 to 1, 1 best) of its best leaderboard score
+among every name's best, worked out on the server from the games that
+`client_key` started (`uwustack_match_skill`, called by `api/_lib/skill.js`;
+the browser never sends it). No game on the board means unrated, counted as
+0.5, and so does the function not being applied yet. The window starts at
+plus or minus 0.1 and widens until, after **30 seconds**, anyone matches.
+The longest waiting player hosts, with a fresh code and their own race
+options, which the others see on "Match found". The host starts the race
+once everyone is in, or after 30 seconds with at least one guest; nobody
+joining stops the match with "Search again". A guest retries
+`peer-unavailable` every 2 seconds for 20 seconds while the host registers.
+After that it is an ordinary race, ranked the same way as any other.
+
 ## The leaderboard and anti-cheat
 
 A game counts only if it started while online: starting asks
