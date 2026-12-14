@@ -86,6 +86,10 @@ player, and names the sender from its own player list. Players can mute others
 can remove a player, who cannot rejoin that session. `js/chat-core.js` is the
 same file in every uwu game; keep it byte-identical.
 
+Kicks also use a hidden random per-browser id (`js/player-id.js`), so a reload
+doesn't get round them; the id isn't the leaderboard key and never leaves the
+game connection.
+
 ## Before every deploy
 
 1. Bump `VERSION` in `main-site/sw.js`. Without it, returning visitors keep

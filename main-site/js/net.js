@@ -11,13 +11,17 @@
 // PeerJS is loaded only when somebody hosts or joins, and is never cached by
 // the service worker. Everything else in the app works without it.
 
+import { getPlayerId, validPlayerId } from "./player-id.js";
+
 const PEERJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js";
 const PEER_PREFIX = "uwustack-";
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXYZ23456789";
 export const CODE_LENGTH = 6;
 // A guest on an older build is told to reload. 2: rules version 2, so
-// everyone in a race plays the same slab sizes.
-export const PROTOCOL_VERSION = 2;
+// everyone in a race plays the same slab sizes. 3: the hello carries a hidden
+// player id, so a kick holds across a reload.
+export const PROTOCOL_VERSION = 3;
+const HELLO_WAIT_MS = 10000; // a link that never says hello is closed
 const CONNECT_TIMEOUT_MS = 15000;
 
 // Always passed explicitly: PeerJS's default config includes its own public
@@ -187,10 +191,16 @@ class Connection extends EventTarget {
     });
     link.on("data", (message) => {
       if (!message || typeof message !== "object" || typeof message.type !== "string") return;
+      if (!this.acceptMessage(link, message)) return;
       this.dispatchEvent(new CustomEvent("message", { detail: { message, from: link.peer } }));
     });
     link.on("close", finish);
     link.on("error", finish);
+  }
+
+  // The host holds a link back until its hello arrives; see Host.
+  acceptMessage() {
+    return true;
   }
 
   // The broker socket can drop while channels stay up. Re-register under the
@@ -219,31 +229,47 @@ class Connection extends EventTarget {
 
 /* ---- kicked guests ---- */
 
-// Peer ids and client keys the host refuses for the rest of the session. A
-// guest that rejoins gets a new peer id, so the client key in its hello
-// metadata is what holds.
-export function makeBanList() {
+// Peer ids, client keys and hidden player ids the host refuses for the rest
+// of the session. A guest that rejoins gets a new peer id, so the client key
+// in its metadata and the player id in its hello are what hold. Player ids
+// are kept on the host only: never relayed, shown, logged or sent anywhere.
+export const MAX_BANNED_PIDS = 50;
+
+export function makeBanList(pids = []) {
   const ids = new Set();
   const clients = new Set();
+  const players = new Set();
+  const addPid = (pid) => {
+    const ok = validPlayerId(pid);
+    if (!ok) return;
+    players.delete(ok);
+    players.add(ok);
+    while (players.size > MAX_BANNED_PIDS) players.delete(players.values().next().value);
+  };
+  for (const pid of Array.isArray(pids) ? pids : []) addPid(pid);
   return {
-    add(id, client) {
+    add(id, client, pid) {
       if (id) ids.add(id);
       if (client) clients.add(client);
+      addPid(pid);
     },
-    refuses(id, client) {
-      return ids.has(id) || Boolean(client && clients.has(client));
+    refuses(id, client, pid) {
+      return ids.has(id) || Boolean(client && clients.has(client)) || Boolean(pid && players.has(pid));
     },
+    // For the host's own sessionStorage, so a reload keeps the bans.
+    pids: () => [...players],
   };
 }
 
 /* ---- host ---- */
 
 export class Host extends Connection {
-  constructor({ maxGuests = 1 } = {}) {
+  constructor({ maxGuests = 1, bannedPids = [] } = {}) {
     super();
     this.maxGuests = maxGuests;
-    this.links = new Map(); // guest peer id -> open link
-    this.bans = makeBanList();
+    this.links = new Map(); // guest peer id -> seated link
+    this.pending = new Map(); // open links that have not said hello yet
+    this.bans = makeBanList(bannedPids);
   }
 
   async start(code) {
@@ -264,19 +290,6 @@ export class Host extends Connection {
         });
         return;
       }
-      if (this.maxGuests === 1) {
-        // The newcomer replaces the incumbent.
-        for (const old of [...this.links.values()]) this.drop(old);
-      } else if (client && [...this.links.values()].some((old) => old.metadata?.client === client)) {
-        // The same browser coming back: its old link is dead or dying.
-        for (const old of [...this.links.values()]) if (old.metadata?.client === client) this.drop(old);
-      } else if (this.links.size >= this.maxGuests) {
-        link.on("open", () => {
-          link.send({ type: "full" });
-          link.close({ flush: true });
-        });
-        return;
-      }
       this.bindLink(link);
     });
     this.peer.on("error", (error) => {
@@ -290,13 +303,52 @@ export class Host extends Connection {
     });
   }
 
+  // A link takes no seat and shows in no list until its hello has been read:
+  // the hello carries the hidden player id the ban list needs.
   onLinkOpen(link) {
+    this.pending.set(link, setTimeout(() => {
+      if (this.pending.delete(link)) link.close({ flush: true });
+    }, HELLO_WAIT_MS));
+  }
+
+  refuse(link, type) {
+    try {
+      link.send({ type });
+    } catch {
+      // Already closing.
+    }
+    link.close({ flush: true });
+  }
+
+  acceptMessage(link, message) {
+    if (!this.pending.has(link)) return this.links.get(link.peer) === link;
+    clearTimeout(this.pending.get(link));
+    this.pending.delete(link);
+    const client = link.metadata?.client;
+    link.pid = message.type === "hello" ? validPlayerId(message.pid) : null;
+    if (this.bans.refuses(link.peer, client, link.pid)) {
+      this.refuse(link, "kicked");
+      return false;
+    }
+    if (this.maxGuests === 1) {
+      // The newcomer replaces the incumbent.
+      for (const old of [...this.links.values()]) this.drop(old);
+    } else if (client && [...this.links.values()].some((old) => old.metadata?.client === client)) {
+      // The same browser coming back: its old link is dead or dying.
+      for (const old of [...this.links.values()]) if (old.metadata?.client === client) this.drop(old);
+    } else if (this.links.size >= this.maxGuests) {
+      this.refuse(link, "full");
+      return false;
+    }
     this.links.set(link.peer, link);
     this.dispatchEvent(new CustomEvent("join", { detail: { id: link.peer, metadata: link.metadata } }));
     this.refreshStatus();
+    return true;
   }
 
   onLinkClosed(link) {
+    clearTimeout(this.pending.get(link));
+    this.pending.delete(link);
     // Links this end dropped, and links that never opened, are not in the map.
     if (this.links.get(link.peer) !== link) return;
     this.links.delete(link.peer);
@@ -326,7 +378,7 @@ export class Host extends Connection {
   kick(id) {
     const link = this.links.get(id);
     if (!link) return false;
-    this.bans.add(id, link.metadata?.client);
+    this.bans.add(id, link.metadata?.client, link.pid);
     this.links.delete(id);
     try {
       link.send({ type: "kicked" });
@@ -358,6 +410,11 @@ export class Host extends Connection {
 
   close() {
     for (const link of [...this.links.values()]) this.drop(link);
+    for (const [link, timer] of [...this.pending]) {
+      clearTimeout(timer);
+      this.pending.delete(link);
+      link.close();
+    }
     this.destroyPeer();
     this.setStatus("idle");
   }
@@ -403,7 +460,7 @@ export class Guest extends Connection {
     if (link !== this.link) return;
     clearTimeout(this.timer);
     this.setStatus("connected");
-    this.send({ type: "hello", v: PROTOCOL_VERSION });
+    this.send({ type: "hello", v: PROTOCOL_VERSION, pid: getPlayerId() });
   }
 
   onLinkClosed(link, everOpened) {

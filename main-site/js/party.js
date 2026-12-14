@@ -54,6 +54,8 @@ import { startRace, setRaceHooks, menuSettings, showMenu, enterParty, busy, toas
 const HOST_CODE_KEY = "uwustack.hostCode";
 const LAST_CODE_KEY = "uwustack.lastCode";
 const CLIENT_KEY = "uwustack.partyClient";
+const BANNED_KEY = "uwustack.bannedPids"; // sessionStorage: this host's kicked player ids (JSON array)
+const BANNED_CODE_KEY = "uwustack.bannedCode"; // sessionStorage: the code those bans belong to
 const RELAY_KEY = "uwustack.relayCode"; // sessionStorage: the code that last needed the relay
 const ONLINE_KEY = "uwustack.onlineMatch"; // sessionStorage: the match this tab is in, for a reload
 const PREFETCH_AFTER_MS = 5000;
@@ -254,13 +256,39 @@ function renderChat() {
   );
 }
 
+// The kicked player ids live in this tab's sessionStorage, so a host reload
+// that hosts the same code again keeps them. Never sent anywhere.
+function savedBans(code) {
+  if (session.get(BANNED_CODE_KEY) !== code) return [];
+  try {
+    const list = JSON.parse(session.get(BANNED_KEY));
+    return Array.isArray(list) ? list.slice(-50) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBans() {
+  if (!P.host) return;
+  session.set(BANNED_KEY, JSON.stringify(P.host.bans.pids()));
+  session.set(BANNED_CODE_KEY, P.code);
+}
+
+function clearBans() {
+  session.remove(BANNED_KEY);
+  session.remove(BANNED_CODE_KEY);
+}
+
 // Host: remove a guest for the rest of this session.
 function kickPlayer(id) {
   const p = P.players.get(id);
   if (P.role !== "host" || !p || !P.host) return;
   const name = p.name;
   if (!window.confirm(`Remove ${name}?`)) return;
-  if (P.host.kick(id)) chatNote(`${name} was removed.`);
+  if (P.host.kick(id)) {
+    saveBans();
+    chatNote(`${name} was removed.`);
+  }
 }
 
 // Host: a message from a guest, or the host's own, through the one path.
@@ -383,6 +411,7 @@ async function startHosting({ online = null, reopen = null } = {}) {
     code = isValidCode(stored) ? normaliseCode(stored) : generateCode();
     store.set(HOST_CODE_KEY, code);
   }
+  if (session.get(BANNED_CODE_KEY) !== code) clearBans(); // a different code is a new game
   P.role = "host";
   P.code = code;
   P.me = "host";
@@ -392,7 +421,7 @@ async function startHosting({ online = null, reopen = null } = {}) {
   $("hostCode").textContent = code;
   $("hostQr").innerHTML = qrToSvg(joinLink(code));
 
-  const host = new Host({ maxGuests: MAX_GUESTS });
+  const host = new Host({ maxGuests: MAX_GUESTS, bannedPids: savedBans(code) });
   P.host = host;
   host.addEventListener("status", ({ detail }) => {
     if (detail.taken && P.reopened) {
@@ -504,6 +533,7 @@ function newCode() {
   if (P.online) return;
   const players = P.players;
   stopHosting();
+  clearBans();
   store.remove(HOST_CODE_KEY);
   P.players = new Map([...players].filter(([id]) => id === "host"));
   startHosting();
@@ -777,6 +807,7 @@ function leave() {
     session.remove(RELAY_KEY);
   }
   if (P.role === "host") stopHosting();
+  clearBans();
   P.guest = null;
   P.role = null;
   P.status = "idle";
