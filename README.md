@@ -100,6 +100,7 @@ node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
 node scripts/test-sim.mjs          # same taps, same game; how long games last
 node scripts/test-verify.mjs       # the API's check on a game, without a database
 node scripts/test-chat.mjs          # live chat filter, rate limit and kick refusal
+node scripts/test-resume.mjs        # a saved online match reads back after a reload
 ```
 
 **If you change `js/sim.js`, `js/rules.js`, `js/seed.js` or

@@ -258,6 +258,13 @@ joining stops the match with "Search again". A guest retries
 `peer-unavailable` every 2 seconds for 20 seconds while the host registers.
 After that it is an ordinary race, ranked the same way as any other.
 
+**Reload.** A match is remembered per tab (`sessionStorage`
+`uwustack.onlineMatch`, forgotten after 15 minutes, on leaving, or when the
+match cannot be rejoined). After a reload the host hosts the same code again
+as an ordinary party and starts by hand, and a guest rejoins that code, trying
+every 2 seconds for up to 20 seconds. A reload never starts a new search. A
+race in progress is not restored: the tab lands in the lobby.
+
 ## The leaderboard and anti-cheat
 
 A game counts only if it started while online: starting asks

@@ -158,3 +158,37 @@ export function formatWait(ms) {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/* ---- reopening a match after a reload ---- */
+
+// One sessionStorage key per tab: the match this tab is in, so a reload can
+// rejoin it as an ordinary party. Older than this, it is forgotten.
+export const MATCH_RESUME_MS = 15 * 60 * 1000;
+
+export function packSavedMatch({ role, code, size, players, settings }, now = Date.now()) {
+  return JSON.stringify({ role, code, size, players, settings, at: now });
+}
+
+// The saved match, or null if there is none, it is not well formed, or it is
+// stale. `isValidCode` is the pairing module's own check.
+export function readSavedMatch(text, isValidCode, now = Date.now()) {
+  let v;
+  try {
+    v = JSON.parse(text ?? "null");
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object") return null;
+  if (v.role !== "host" && v.role !== "guest") return null;
+  if (typeof v.code !== "string" || !isValidCode(v.code)) return null;
+  if (!Number.isFinite(v.at) || now - v.at > MATCH_RESUME_MS || v.at > now + 60000) return null;
+  const size = Math.round(Number(v.size));
+  return {
+    role: v.role,
+    code: v.code,
+    size: Number.isFinite(size) ? Math.max(2, Math.min(8, size)) : 2,
+    players: Array.isArray(v.players) ? v.players.slice(0, 8) : [],
+    settings: v.settings && typeof v.settings === "object" ? v.settings : {},
+    at: v.at,
+  };
+}

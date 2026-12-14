@@ -43,7 +43,7 @@ import { qrToSvg } from "./qr.js";
 import { newSeed, cleanSeed } from "./seed.js";
 import { cleanDifficulty, cleanTurn, cleanGameLimit, difficultyOf, describeTurn, describeGame } from "./rules.js";
 import { getSettings } from "./settings.js";
-import { MatchSearch, formatWait } from "./matchmaking.js";
+import { MatchSearch, formatWait, packSavedMatch, readSavedMatch } from "./matchmaking.js";
 import { clientKey } from "./api.js";
 import { copyText, escapeHtml, store } from "./ui.js";
 import { initChat, setChatActive, setChatPeople, showChat, chatNote, resetChat } from "./chat.js";
@@ -55,6 +55,7 @@ const HOST_CODE_KEY = "uwustack.hostCode";
 const LAST_CODE_KEY = "uwustack.lastCode";
 const CLIENT_KEY = "uwustack.partyClient";
 const RELAY_KEY = "uwustack.relayCode"; // sessionStorage: the code that last needed the relay
+const ONLINE_KEY = "uwustack.onlineMatch"; // sessionStorage: the match this tab is in, for a reload
 const PREFETCH_AFTER_MS = 5000;
 const MAX_GUESTS = 7;
 const MAX_MATCH = MAX_GUESTS + 1;
@@ -86,6 +87,9 @@ const P = {
   retriedTaken: false,
   relay: false, // guest: this attempt goes through the relay
   online: false, // this session came from "Find a match"
+  reopened: false, // host: an online match's code, hosted again after a reload
+  resumed: false, // guest: rejoining an online match after a reload
+  note: "", // the host's "Reopened your online match" line
   onlineSince: 0, // guest: when the first attempt began
   match: null, // { size, players, settings }, from the server
   searching: false,
@@ -97,6 +101,7 @@ let matchTimer = null; // host: the 30 second wait for guests
 let matchStartTimer = null;
 let matchRetryTimer = null; // guest: the next try while the host registers
 let matchAutoStarted = false;
+let reopenSince = 0;
 
 // The guest's relay fallback.
 let attemptSeq = 0; // bumped by every attempt and by leaving, to spot stale ones
@@ -212,7 +217,7 @@ function render() {
   $("partyTitle").textContent = P.online || P.searching ? "Online match" : "Race";
   renderMatch();
   $("partyHost").classList.toggle("hidden", P.role !== "host");
-  $("newCodeBtn").classList.toggle("hidden", P.role !== "host" || P.online);
+  $("newCodeBtn").classList.toggle("hidden", P.role !== "host" || P.online || P.reopened);
   $("partyRetryBtn").classList.toggle("hidden", !(P.role === "guest" && ["unreachable", "error", "dropped"].includes(P.status)));
   $("partyRetryLabel").textContent = P.online ? "Search again" : "Try again";
   $("partyLeaveLabel").textContent = inParty ? "Leave" : "Cancel";
@@ -281,6 +286,11 @@ function sendChat(text) {
 // "Match found": who is in, and the host's options.
 function renderMatch() {
   const box = $("matchFound");
+  if (P.note && P.role === "host") {
+    box.textContent = P.note;
+    box.classList.remove("hidden");
+    return;
+  }
   box.classList.toggle("hidden", !P.online || !P.match);
   if (!P.online || !P.match) return;
   const names = P.match.players.map((p, i) => `${escapeHtml(p.name || "Player")}${p.host ? " (host)" : ""}`).join(", ");
@@ -360,10 +370,12 @@ function joinLink(code) {
 }
 
 // `online` is a match's own code: used as given and never stored, so the
-// player's own host code stays theirs.
-async function startHosting({ online = null } = {}) {
+// player's own host code stays theirs. `reopen` is the same code again after a
+// reload: an ordinary party that the host starts by hand.
+async function startHosting({ online = null, reopen = null } = {}) {
   if (P.host) return;
-  if (!online) cancelSearch();
+  if (!online && !reopen) cancelSearch();
+  online = online || reopen;
   let code;
   if (online) code = online;
   else {
@@ -383,6 +395,21 @@ async function startHosting({ online = null } = {}) {
   const host = new Host({ maxGuests: MAX_GUESTS });
   P.host = host;
   host.addEventListener("status", ({ detail }) => {
+    if (detail.taken && P.reopened) {
+      // The broker may still hold the old registration for a moment.
+      if (performance.now() - reopenSince < MATCH_JOIN_FOR_MS) {
+        clearTimeout(matchRetryTimer);
+        matchRetryTimer = setTimeout(() => {
+          if (P.reopened && P.role === "host") {
+            stopHosting();
+            startHosting({ reopen: P.code });
+          }
+        }, MATCH_JOIN_RETRY_MS);
+      } else {
+        matchFailed("That match's code could not be reopened. Host or join a new race.");
+      }
+      return;
+    }
     if (detail.taken && P.online) {
       matchFailed("That match's code was taken. Search again.");
       return;
@@ -518,8 +545,9 @@ function clientId() {
 
 // `forceRelay` skips the direct attempt. For testing the relay on purpose:
 // open a join link with &relay=1, as in /join?id=CODE&relay=1.
-async function join(input, { forceRelay = false, online = false } = {}) {
-  if (!online) cancelSearch();
+async function join(input, { forceRelay = false, online = false, resumed = false } = {}) {
+  if (!online && !resumed) cancelSearch();
+  P.resumed = resumed;
   clearTimeout(matchRetryTimer);
   const code = normaliseCode(input);
   if (!isValidCode(code)) {
@@ -598,7 +626,7 @@ async function attempt(mode) {
 
 function onGuestStatus(detail) {
   // A match's host may not have reached the broker yet: try again for a while.
-  if (P.online && detail.status === "error" && detail.type === "peer-unavailable" && performance.now() - P.onlineSince < MATCH_JOIN_FOR_MS) {
+  if ((P.online || P.resumed) && detail.status === "error" && detail.type === "peer-unavailable" && performance.now() - P.onlineSince < MATCH_JOIN_FOR_MS) {
     const guest = P.guest;
     P.status = "connecting";
     P.message = "";
@@ -627,6 +655,8 @@ function onGuestStatus(detail) {
   }
 
   if (detail.status !== "connecting") clearTimeout(prefetchTimer);
+  // A match this tab could not get back into is forgotten.
+  if ((P.online || P.resumed) && (detail.status === "error" || (detail.status === "unreachable" && P.relay))) session.remove(ONLINE_KEY);
   if (detail.status === "connected") {
     if (P.relay) session.set(RELAY_KEY, P.code);
     else session.remove(RELAY_KEY);
@@ -640,6 +670,7 @@ function onGuestStatus(detail) {
 
 function onGuestMessage(message) {
   if (message.type === "full") {
+    session.remove(ONLINE_KEY);
     P.status = "error";
     P.message = "This race is full.";
     const guest = P.guest;
@@ -659,6 +690,7 @@ function onGuestMessage(message) {
     guest?.close();
     store.remove(LAST_CODE_KEY);
     session.remove(RELAY_KEY);
+    session.remove(ONLINE_KEY);
     render();
     return;
   }
@@ -730,7 +762,11 @@ function leave() {
   clearTimeout(matchStartTimer);
   clearTimeout(matchRetryTimer);
   P.online = false;
+  P.reopened = false;
+  P.resumed = false;
+  P.note = "";
   P.match = null;
+  session.remove(ONLINE_KEY);
   matchAutoStarted = false;
   if (P.role === "guest") {
     attemptSeq++;
@@ -826,6 +862,7 @@ function startSearch() {
 function onMatched(detail) {
   P.online = true;
   P.match = { size: Math.min(MAX_MATCH, detail.size), players: detail.players, settings: cleanMatchSettings(detail.settings) };
+  session.set(ONLINE_KEY, packSavedMatch({ role: detail.role === "host" ? "host" : "guest", code: detail.code, size: P.match.size, players: P.match.players, settings: P.match.settings }));
   if (detail.role === "host") startHosting({ online: detail.code });
   else join(detail.code, { online: true });
 }
@@ -859,6 +896,27 @@ function matchHostTimeout() {
   if (!P.online || P.role !== "host" || matchAutoStarted) return;
   if (P.host && P.host.links.size > 0) startRaceAsHost();
   else matchFailed("Nobody joined this match. Press Find a match to search again.");
+}
+
+// After a reload: this tab's online match, as an ordinary party. The host
+// hosts the same code again and starts by hand; a guest rejoins it. Never a
+// new search, and the player's own stored host code is left alone.
+function resumeOnlineMatch() {
+  const saved = readSavedMatch(session.get(ONLINE_KEY), isValidCode);
+  if (!saved) {
+    session.remove(ONLINE_KEY);
+    return false;
+  }
+  openParty();
+  if (saved.role === "host") {
+    P.reopened = true;
+    P.note = `Reopened your online match: players can rejoin with code ${saved.code}.`;
+    reopenSince = performance.now();
+    startHosting({ reopen: saved.code });
+  } else {
+    join(saved.code, { resumed: true });
+  }
+  return true;
 }
 
 /* ---- this device's own race ---- */
@@ -918,7 +976,7 @@ export function initParty({ joinCode = null } = {}) {
     if (P.online) {
       leave();
       startSearch();
-    } else join(P.code);
+    } else join(P.code, { resumed: P.resumed });
   });
   $("partyLeaveBtn").addEventListener("click", () => {
     leave();
@@ -948,7 +1006,7 @@ export function initParty({ joinCode = null } = {}) {
     if (document.visibilityState !== "visible" || !P.role) return;
     holdScreen();
     // Back from the background with a channel that died meanwhile.
-    if (P.role === "guest" && P.status === "dropped") join(P.code, { online: P.online });
+    if (P.role === "guest" && P.status === "dropped") join(P.code, { online: P.online, resumed: P.resumed });
   });
 
   // Fill the code in from the link, or from last time.
@@ -957,5 +1015,7 @@ export function initParty({ joinCode = null } = {}) {
   if (joinCode && isValidCode(joinCode)) {
     openParty();
     join(joinCode, { forceRelay: new URLSearchParams(location.search).get("relay") === "1" });
+  } else if (!joinCode) {
+    resumeOnlineMatch();
   }
 }
