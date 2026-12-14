@@ -27,9 +27,13 @@
 //
 // Messages, all small and all checked on arrival:
 //   guest to host   hello { v, name }, progress { round, layers, score,
-//                   alive, outcome }, bye
+//                   alive, outcome }, chat { text }, bye
 //   host to guest   state { v, phase, race, startIn, players, you },
-//                   full, old
+//                   chat { from, name, text }, chatSlow, kicked, full, old
+//
+// Live chat rides the same connection and is relayed by the host, which
+// cleans, rate limits and names every message (js/chat-host.js). It is never
+// sent to or kept on a server.
 
 import {
   Host, Guest, generateCode, normaliseCode, isValidCode, CODE_LENGTH, PROTOCOL_VERSION,
@@ -42,6 +46,9 @@ import { getSettings } from "./settings.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
 import { clientKey } from "./api.js";
 import { copyText, escapeHtml, store } from "./ui.js";
+import { initChat, setChatActive, setChatPeople, showChat, chatNote, resetChat } from "./chat.js";
+import { cleanChat, chatEnabled } from "./chat-core.js";
+import { makeChatRelay } from "./chat-host.js";
 import { startRace, setRaceHooks, menuSettings, showMenu, enterParty, busy, toast } from "./game.js";
 
 const HOST_CODE_KEY = "uwustack.hostCode";
@@ -116,6 +123,8 @@ const session = {
   },
 };
 
+const relay = makeChatRelay(); // host: cleans and rate limits chat
+
 let beat = null;
 let wakeLock = null;
 
@@ -181,12 +190,16 @@ function describeRace(race) {
 const ENDED = { miss: "missed", water: "washed away", time: "time up", quit: "left" };
 
 function playerLine(p, { live }) {
+  const kick = P.role === "host" && p.id !== "host" && !p.gone
+    ? `<button class="seat-kick" type="button" data-kick="${escapeHtml(p.id)}" aria-label="Remove ${escapeHtml(p.name)} from the game">Remove</button>`
+    : "";
   const you = p.id === P.me ? " (you)" : "";
   const state = p.gone ? "gone" : live ? (p.alive ? `${p.layers} high` : `${ENDED[p.outcome] ?? "out"}, ${p.layers} high`) : "ready";
   return `<li class="seat${p.id === P.me ? " me" : ""}${live && !p.alive ? " out" : ""}">
     <span class="seat-name">${escapeHtml(p.name)}${you}</span>
     <span class="seat-state">${escapeHtml(state)}</span>
     ${live ? `<span class="seat-score">${p.score}</span>` : ""}
+    ${kick}
   </li>`;
 }
 
@@ -221,6 +234,48 @@ function render() {
   $("partyStatus").classList.toggle("error", ["error", "unreachable", "dropped"].includes(P.status));
 
   renderBoards();
+  renderChat();
+}
+
+// Chat shows while connected, and lists the others for mute and remove.
+function renderChat() {
+  const guests = P.host ? P.host.links.size : 0;
+  const connected = P.role === "host" ? guests > 0 : P.role === "guest" && (P.status === "connected" || P.status === "stale");
+  setChatActive(connected);
+  setChatPeople(
+    connected
+      ? ranked().filter((p) => p.id !== P.me && !p.gone).map((p) => ({ id: p.id, name: p.name }))
+      : []
+  );
+}
+
+// Host: remove a guest for the rest of this session.
+function kickPlayer(id) {
+  const p = P.players.get(id);
+  if (P.role !== "host" || !p || !P.host) return;
+  const name = p.name;
+  if (!window.confirm(`Remove ${name}?`)) return;
+  if (P.host.kick(id)) chatNote(`${name} was removed.`);
+}
+
+// Host: a message from a guest, or the host's own, through the one path.
+function relayChat(fromId, raw) {
+  const out = relay.receive(fromId, raw);
+  if (out.slow) {
+    if (fromId === "host") chatNote("Slow down a little.");
+    else P.host.send({ type: "chatSlow" }, fromId);
+    return;
+  }
+  if (out.drop) return;
+  const name = P.players.get(fromId)?.name ?? "Player";
+  P.host.send({ type: "chat", from: fromId, name, text: out.text });
+  showChat({ from: fromId, name, text: out.text, me: fromId === "host" });
+}
+
+// What the chat panel asks of the party.
+function sendChat(text) {
+  if (P.role === "host" && P.host) relayChat("host", text);
+  else if (P.role === "guest") P.guest?.send({ type: "chat", text });
 }
 
 // "Match found": who is in, and the host's options.
@@ -351,6 +406,7 @@ async function startHosting({ online = null } = {}) {
     checkMatchFull();
   });
   host.addEventListener("leave", ({ detail }) => {
+    relay.forget(detail.id);
     const p = P.players.get(detail.id);
     if (!p) return;
     // Mid race, their line stays with what they had.
@@ -400,6 +456,10 @@ function onHostMessage(message, from) {
       p.outcome = OUTCOMES.has(message.outcome) ? message.outcome : null;
       settlePhase();
       render();
+      break;
+    }
+    case "chat": {
+      if (p) relayChat(from, message.text);
       break;
     }
     case "bye": {
@@ -588,6 +648,31 @@ function onGuestMessage(message) {
     render();
     return;
   }
+  if (message.type === "kicked") {
+    P.status = "error";
+    P.message = "The host removed you from the game.";
+    const guest = P.guest;
+    P.guest = null; // first, so its closing status does not clear the message
+    attemptSeq++;
+    clearTimeout(matchRetryTimer);
+    clearTimeout(prefetchTimer);
+    guest?.close();
+    store.remove(LAST_CODE_KEY);
+    session.remove(RELAY_KEY);
+    render();
+    return;
+  }
+  if (message.type === "chat") {
+    if (!chatEnabled() || typeof message.text !== "string" || typeof message.from !== "string") return;
+    const text = cleanChat(message.text);
+    if (!text) return;
+    showChat({ from: message.from.slice(0, 64), name: cleanName(message.name, "Player"), text, me: message.from === P.me });
+    return;
+  }
+  if (message.type === "chatSlow") {
+    chatNote("Slow down a little.");
+    return;
+  }
   if (message.type === "old") {
     P.status = "error";
     P.message = "The host is on a different version. Reload the page on both devices.";
@@ -666,10 +751,12 @@ function leave() {
   P.race = null;
   P.joined = 0;
   releaseScreen();
+  resetChat();
   render();
 }
 
 /* ---- online matches ---- */
+
 
 function matchOptions() {
   const s = menuSettings();
@@ -809,6 +896,11 @@ export function initParty({ joinCode = null } = {}) {
     leave,
   });
 
+  initChat({ send: sendChat, kick: kickPlayer, isHost: () => P.role === "host" });
+  $("seatList").addEventListener("click", (e) => {
+    const id = e.target.closest?.("[data-kick]")?.dataset.kick;
+    if (id) kickPlayer(id);
+  });
   $("hostBtn").addEventListener("click", () => startHosting());
   const sizes = $("matchSize");
   for (let n = 2; n <= MAX_MATCH; n++) sizes.append(new Option(`${n} players`, String(n)));

@@ -217,6 +217,25 @@ class Connection extends EventTarget {
   }
 }
 
+/* ---- kicked guests ---- */
+
+// Peer ids and client keys the host refuses for the rest of the session. A
+// guest that rejoins gets a new peer id, so the client key in its hello
+// metadata is what holds.
+export function makeBanList() {
+  const ids = new Set();
+  const clients = new Set();
+  return {
+    add(id, client) {
+      if (id) ids.add(id);
+      if (client) clients.add(client);
+    },
+    refuses(id, client) {
+      return ids.has(id) || Boolean(client && clients.has(client));
+    },
+  };
+}
+
 /* ---- host ---- */
 
 export class Host extends Connection {
@@ -224,6 +243,7 @@ export class Host extends Connection {
     super();
     this.maxGuests = maxGuests;
     this.links = new Map(); // guest peer id -> open link
+    this.bans = makeBanList();
   }
 
   async start(code) {
@@ -237,6 +257,13 @@ export class Host extends Connection {
     this.peer.on("open", () => this.refreshStatus());
     this.peer.on("connection", (link) => {
       const client = link.metadata?.client;
+      if (this.bans.refuses(link.peer, client)) {
+        link.on("open", () => {
+          link.send({ type: "kicked" });
+          link.close({ flush: true });
+        });
+        return;
+      }
       if (this.maxGuests === 1) {
         // The newcomer replaces the incumbent.
         for (const old of [...this.links.values()]) this.drop(old);
@@ -292,6 +319,24 @@ export class Host extends Connection {
     const link = this.links.get(id);
     if (link) this.drop(link);
     this.refreshStatus();
+  }
+
+  // Host only: tell the guest, close its link and refuse it from now on. The
+  // seat is freed as when a guest leaves.
+  kick(id) {
+    const link = this.links.get(id);
+    if (!link) return false;
+    this.bans.add(id, link.metadata?.client);
+    this.links.delete(id);
+    try {
+      link.send({ type: "kicked" });
+    } catch {
+      // Already closing.
+    }
+    link.close({ flush: true });
+    this.dispatchEvent(new CustomEvent("leave", { detail: { id, kicked: true } }));
+    this.refreshStatus();
+    return true;
   }
 
   dropAll() {

@@ -74,6 +74,18 @@ best-score board (migration 004), and the match window widens to anyone after
 a rule for `/api/match`, keyed by IP, 120 requests per 60 seconds, action
 Deny.
 
+## Live chat
+
+Races have live chat, in the lobby and during play. It is peer to peer only:
+messages travel over the race's own connection, relayed by the host, and are
+never sent to or stored on a server. They are gone when the race ends. The host
+runs every message through the GFTV word filter (`js/chat-core.js`, the same
+lists as links.gftv.asia) and a rate limit of 3 messages per 5 seconds per
+player, and names the sender from its own player list. Players can mute others
+(this device only), switch chat off in Settings or from the panel, and the host
+can remove a player, who cannot rejoin that session. `js/chat-core.js` is the
+same file in every uwu game; keep it byte-identical.
+
 ## Before every deploy
 
 1. Bump `VERSION` in `main-site/sw.js`. Without it, returning visitors keep
@@ -87,6 +99,7 @@ node scripts/check-precache.mjs    # everything the app loads works offline
 node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
 node scripts/test-sim.mjs          # same taps, same game; how long games last
 node scripts/test-verify.mjs       # the API's check on a game, without a database
+node scripts/test-chat.mjs          # live chat filter, rate limit and kick refusal
 ```
 
 **If you change `js/sim.js`, `js/rules.js`, `js/seed.js` or
