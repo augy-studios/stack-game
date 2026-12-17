@@ -43,7 +43,7 @@ import { qrToSvg } from "./qr.js";
 import { newSeed, cleanSeed } from "./seed.js";
 import { cleanDifficulty, cleanTurn, cleanGameLimit, difficultyOf, describeTurn, describeGame } from "./rules.js";
 import { getSettings } from "./settings.js";
-import { MatchSearch, formatWait, packSavedMatch, readSavedMatch } from "./matchmaking.js";
+import { MatchSearch, formatWait, packSavedMatch, readSavedMatch, packReload, readReload } from "./matchmaking.js";
 import { clientKey } from "./api.js";
 import { copyText, escapeHtml, store } from "./ui.js";
 import { initChat, setChatActive, setChatPeople, showChat, chatNote, resetChat } from "./chat.js";
@@ -57,6 +57,7 @@ const CLIENT_KEY = "uwustack.partyClient";
 const BANNED_KEY = "uwustack.bannedPids"; // sessionStorage: this host's kicked player ids (JSON array)
 const BANNED_CODE_KEY = "uwustack.bannedCode"; // sessionStorage: the code those bans belong to
 const RELAY_KEY = "uwustack.relayCode"; // sessionStorage: the code that last needed the relay
+const RELOAD_KEY = "uwustack.hostReload"; // sessionStorage: this tab's hosted code, to host it again after a reload
 const ONLINE_KEY = "uwustack.onlineMatch"; // sessionStorage: the match this tab is in, for a reload
 const PREFETCH_AFTER_MS = 5000;
 const MAX_GUESTS = 7;
@@ -71,7 +72,7 @@ const STALE_MS = 2000;
 const HOST_SILENT_MS = 6000; // no state this long: the host is gone
 const REJOIN_DELAYS = [1500, 3000, 5000]; // then every 5 s
 const REJOIN_FOR_MS = 120000;
-const TAKEN_TRIES = 5; // a reloaded host asking for its old code again
+const TAKEN_TRIES = 10; // a reloaded host asking for its old code again
 const TAKEN_RETRY_MS = 2000;
 const OUTCOMES = new Set(["miss", "water", "time", "quit"]);
 
@@ -551,6 +552,7 @@ function onHostMessage(message, from) {
 
 function newCode() {
   if (P.online) return;
+  session.remove(RELOAD_KEY);
   const players = P.players;
   stopHosting();
   clearBans();
@@ -888,6 +890,7 @@ function cleanRace(value) {
 /* ---- leaving ---- */
 
 function leave() {
+  session.remove(RELOAD_KEY);
   cancelSearch();
   clearTimeout(matchTimer);
   clearTimeout(matchStartTimer);
@@ -1052,6 +1055,17 @@ function resumeOnlineMatch() {
   return true;
 }
 
+// A reload while hosting: host the same code again, no tap needed.
+function reopenHosting() {
+  const code = readReload(session.get(RELOAD_KEY), isValidCode);
+  session.remove(RELOAD_KEY);
+  if (!code) return;
+  openParty();
+  store.set(HOST_CODE_KEY, code);
+  startHosting();
+  toast(`Reopened your game. Players can rejoin with code ${code}.`);
+}
+
 /* ---- this device's own race ---- */
 
 function progress(info) {
@@ -1141,7 +1155,9 @@ export function initParty({ joinCode = null } = {}) {
 
   // A reload or close: tell the guests, who then keep asking for this code.
   window.addEventListener("pagehide", (e) => {
-    if (P.role === "host" && !e.persisted) P.host?.send({ type: "host-reload" });
+    if (P.role !== "host" || e.persisted) return;
+    if (!P.online && !P.reopened && (P.host?.links.size || P.phase === "racing" || P.phase === "countdown")) session.set(RELOAD_KEY, packReload(P.code));
+    P.host?.send({ type: "host-reload" });
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -1158,6 +1174,6 @@ export function initParty({ joinCode = null } = {}) {
     openParty();
     join(joinCode, { forceRelay: new URLSearchParams(location.search).get("relay") === "1" });
   } else if (!joinCode) {
-    resumeOnlineMatch();
+    if (!resumeOnlineMatch()) reopenHosting();
   }
 }
