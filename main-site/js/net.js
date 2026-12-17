@@ -408,14 +408,30 @@ export class Host extends Connection {
     }
   }
 
-  close() {
-    for (const link of [...this.links.values()]) this.drop(link);
+  // `farewell` goes to every guest first, and the links close flushed.
+  close(farewell = null) {
+    for (const link of [...this.links.values()]) {
+      if (farewell) {
+        try {
+          link.send(farewell);
+        } catch {
+          // Closing anyway.
+        }
+        this.links.delete(link.peer);
+        link.close({ flush: true });
+      } else this.drop(link);
+    }
     for (const [link, timer] of [...this.pending]) {
       clearTimeout(timer);
       this.pending.delete(link);
       link.close();
     }
-    this.destroyPeer();
+    if (farewell) {
+      // Destroyed a moment later, so the farewell is out first.
+      const peer = this.peer;
+      this.peer = null;
+      setTimeout(() => peer?.destroy(), 1000);
+    } else this.destroyPeer();
     this.setStatus("idle");
   }
 }

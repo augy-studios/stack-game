@@ -38,7 +38,7 @@
 //    modules, so the game draws offline. The seven recordings under
 //    /sounds/ are precached too; every other sound is synthesised.
 
-const VERSION = "uwustack-v28";
+const VERSION = "uwustack-v29";
 
 const SHELL = `uwustack-shell-${VERSION}`;
 
