@@ -11,7 +11,8 @@ the files are served as they are, and `api/` holds the serverless functions.
 | `manifest.json` | PWA manifest. Opens full screen when installed. |
 | `RST-main.png`, `RST-192.png`, `RST-512.png`, `favicon.ico` | The app icon. Everything sits inside the circle a launcher crops to, so the 512 doubles as the maskable icon. |
 | `css/theme.css` | The uwuapps theme, verbatim from `docs/uwuapps-theme.md`, time-based mode included. |
-| `css/style.css` | Layout: the full-bleed game, the score, the sheets and the Edge Tray. |
+| `css/liquid-glass.css` | What the liquid glass needs of any page, verbatim from `docs/liquid-glass-spec.md`. |
+| `css/style.css` | Layout: the full-bleed game, the score, the sheets and the Edge Tray, and each panel's glass tint and frost. |
 | `js/` | ES modules, below. |
 | `vendor/three/` | three.js r187, with its licence, vendored so it is precached and the game draws offline. |
 | `api/` | The API, below. |
@@ -44,6 +45,8 @@ the browser and the server always agree on a game.
 | `net.js` | Pairing over PeerJS, from `STUN-p2p-spec.md`, after uwuChess's, with the Cloudflare TURN fallback from `CFTURN-p2p-spec.md`. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `tray.js` | The Edge Tray. |
+| `liquid-glass.js` | The liquid glass renderer, with no imports, verbatim from `docs/liquid-glass-spec.md`. |
+| `glass.js` | Which panels here are liquid glass, how they stack, and the scene they bend. |
 | `freecam.js` | The replay's free camera: drag, pinch and scroll to look round the tower. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
 | `theme.js`, `icons.js`, `ui.js`, `update-bar.js`, `app.js` | Theme, inline SVG icons, modal and storage helpers, the update bar, and boot. |
@@ -162,6 +165,18 @@ the API, the server's own start time for a game it checked. An older short
 link to an unchecked game shows the day the link was made, and a long link
 from before `played=` shows no date.
 It goes straight to the browser's downloads on every device.
+
+**Liquid glass.** On High, the panels, buttons and score cards are drawn as
+liquid by `liquid-glass.js`, to `docs/liquid-glass-spec.md`: they bend the
+scene behind them, ripple under a pointer or a press, swell at the edges as
+the ripples arrive, and melt together where they come close, as the tray's
+buttons do when they pour back into its tab. The text and controls on them
+are ordinary page elements and never bend. Low, a browser without WebGL2, a
+reader who asks for less transparency or forced colours, and a device that
+cannot keep up all get the plain frosted glass. Reduced motion keeps the
+glass and stops the ripples. After changing `js/liquid-glass.js` or
+`css/liquid-glass.css`, change the spec's copy too:
+`scripts/check-liquid-glass.mjs` fails if they differ.
 
 **Quality.** Settings has High and Low graphics. Low draws one pixel per
 CSS pixel without antialiasing and gives the water a coarser mesh and no

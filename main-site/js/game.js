@@ -20,6 +20,7 @@ import {
 import { newSeed } from "./seed.js";
 import { packRecord } from "./record.js";
 import { createScene } from "./scene.js";
+import { initGlass } from "./glass.js";
 import { createPresenter } from "./view.js";
 import { createReplay } from "./replay.js";
 import { prepare as prepareShot, layout as shotLayout, caption, save as saveShot } from "./shot.js";
@@ -69,6 +70,7 @@ const S = {
 };
 
 let scene = null;
+let glass = null;
 const presenter = createPresenter({ playedAt: () => S.playedAt });
 const replay = createReplay();
 let raceHooks = null;
@@ -776,6 +778,8 @@ function frame(now) {
   const look = { ...view, overview, cover: sheetCover(), clock, orbit: free ? orbit : null };
   if (shotWanted && scene) captureShot({ ...look, dt: 0 });
   scene?.draw({ ...look, dt });
+  // Straight after the scene, which it bends: see js/liquid-glass.js.
+  glass?.frame(now);
   requestAnimationFrame(frame);
 }
 
@@ -854,6 +858,7 @@ export function initGame({ onRace }) {
   try {
     scene = createScene($("stage"), { quality: getSettings().quality });
     onSettings((s) => scene.setQuality(s.quality));
+    glass = initGlass($("stage"));
   } catch (err) {
     console.error(err);
     show("noWebgl", true);

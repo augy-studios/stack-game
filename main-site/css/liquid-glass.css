@@ -1,0 +1,32 @@
+/* Liquid glass, for liquid-glass.js. It waits for the liquid-glass class, so
+   a page's plain CSS glass shows until the liquid draws, and wherever it
+   cannot. Each element's own --lg-tint and --lg-frost go in the page's CSS. */
+
+@property --lg-tint {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+/* How frosted the middle is, in CSS px of blur. */
+@property --lg-frost {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 3;
+}
+
+.lg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The canvas draws all of this now. */
+.liquid-glass [data-lg] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

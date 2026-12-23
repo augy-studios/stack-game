@@ -1155,3 +1155,54 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .chat-panel { animation: none; }
 }
+
+/* ---- liquid glass, per liquid-glass-spec.md ----
+   Each panel's tint and frost, for js/glass.js to draw with. */
+
+/* Small glass is clear, with enough tint for its icon or number. Panels of
+   text are frosted and tinted with the page colour, so the text keeps its
+   contrast over any part of the scene. Light mode needs more: its dark
+   green ink is close to the rocks and the storm clouds. */
+:root {
+  --glass-clear: 46%;
+  --glass-read: 64%;
+}
+:root[data-mode="dark"] {
+  --glass-clear: 26%;
+  --glass-read: 50%;
+}
+.tray-tab, .glass-btn, .round-btn {
+  --lg-tint: color-mix(in srgb, var(--bg) var(--glass-clear), transparent);
+}
+.glass-btn:hover, .round-btn:hover, .brand, .hud-card, .hud-chips .chip, .race-list, .tap-hint {
+  --lg-tint: color-mix(in srgb, var(--bg) var(--glass-read), transparent);
+}
+.brand, .hud-card, .hud-chips .chip, .race-list, .tap-hint { --lg-frost: 5; }
+.sheet, .chat-panel, .modal {
+  --lg-tint: color-mix(in srgb, var(--bg) 68%, transparent);
+  --lg-frost: 14;
+}
+.hud-card.beaten, .hud-chips .chip.combo {
+  --lg-tint: color-mix(in srgb, var(--brand) 72%, transparent);
+}
+.hud-chips .chip.warn {
+  --lg-tint: color-mix(in srgb, color-mix(in srgb, var(--warn) 10%, var(--bg)) 82%, transparent);
+}
+@media (pointer: coarse) {
+  .pause-btn { --lg-tint: color-mix(in srgb, var(--brand) 66%, transparent); }
+}
+
+/* Closing, the tray's buttons pour back into its tab and melt together on
+   the way, --i being each one's place in the column. */
+.liquid-glass .tray.collapsed .tray-buttons > * {
+  translate: -14px calc(var(--i, 0) * (var(--glass-btn) + 8px) * -0.8);
+}
+
+/* Paused, the glass and what stands on it rise over the veil, which would
+   otherwise wash the glass out and leave the icons floating. Taps still
+   reach the veil. */
+.liquid-glass body:has(> .pause-veil:not(.hidden)) {
+  > .lg-canvas { z-index: 13 !important; }
+  > :is(.hud, .play-controls, .tap-hint) { z-index: 14; pointer-events: none; }
+  .round-btn { pointer-events: none; }
+}

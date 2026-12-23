@@ -28,8 +28,8 @@ main-site/       the site Vercel deploys, including api/
 ```
 
 `docs/` holds `uwuapps-theme.md`, `uwuapps-retrofit-time-mode.md`,
-`update-bar-spec.md`, `edge-tray-spec.md`, `STUN-p2p-spec.md` and
-`CFTURN-p2p-spec.md`.
+`update-bar-spec.md`, `edge-tray-spec.md`, `liquid-glass-spec.md`,
+`STUN-p2p-spec.md` and `CFTURN-p2p-spec.md`.
 `main-site/README.md` covers the app itself.
 
 ## First setup
@@ -101,6 +101,7 @@ game connection.
 node scripts/check-sw.mjs          # the worker only activates when asked
 node scripts/check-precache.mjs    # everything the app loads works offline
 node scripts/check-theme.mjs       # pre-paint script matches js/theme.js
+node scripts/check-liquid-glass.mjs  # the spec's code is the code that ships
 node scripts/test-sim.mjs          # same taps, same game; how long games last
 node scripts/test-verify.mjs       # the API's check on a game, without a database
 node scripts/test-chat.mjs          # live chat filter, rate limit and kick refusal

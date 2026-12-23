@@ -38,7 +38,7 @@
 //    modules, so the game draws offline. The seven recordings under
 //    /sounds/ are precached too; every other sound is synthesised.
 
-const VERSION = "uwustack-v30";
+const VERSION = "uwustack-v31";
 
 const SHELL = `uwustack-shell-${VERSION}`;
 
@@ -59,6 +59,7 @@ const PRECACHE = [
 
   "/css/theme.css",
   "/css/style.css",
+  "/css/liquid-glass.css",
 
   "/js/app.js",
   "/js/api.js",
@@ -70,8 +71,10 @@ const PRECACHE = [
   "/js/fall.js",
   "/js/freecam.js",
   "/js/game.js",
+  "/js/glass.js",
   "/js/icons.js",
   "/js/leaderboard.js",
+  "/js/liquid-glass.js",
   "/js/matchmaking.js",
   "/js/net.js",
   "/js/player-id.js",
