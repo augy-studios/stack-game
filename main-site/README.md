@@ -45,6 +45,7 @@ the browser and the server always agree on a game.
 | `net.js` | Pairing over PeerJS, from `STUN-p2p-spec.md`, after uwuChess's, with the Cloudflare TURN fallback from `CFTURN-p2p-spec.md`. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `tray.js` | The Edge Tray. |
+| `glass-blobs.js` | Buttons that join, stretch and snap like drops of liquid, verbatim from `docs/liquid-glass-spec.md`. |
 | `liquid-glass.js` | The liquid glass renderer, with no imports, verbatim from `docs/liquid-glass-spec.md`. |
 | `glass.js` | Which panels here are liquid glass, how they stack, and the scene they bend. |
 | `freecam.js` | The replay's free camera: drag, pinch and scroll to look round the tower. |

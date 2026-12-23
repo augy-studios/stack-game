@@ -3,6 +3,7 @@
 //
 // High graphics only. Low keeps the plain frosted CSS glass.
 
+import { startBlobs } from "./glass-blobs.js";
 import { createLiquidGlass } from "./liquid-glass.js";
 import { getSettings, onSettings } from "./settings.js";
 
@@ -28,5 +29,6 @@ export function initGlass(stage) {
   const follow = (s) => glass.setEnabled(s.quality !== "low");
   onSettings(follow);
   follow(getSettings());
+  startBlobs();
   return glass;
 }

@@ -14,6 +14,7 @@ const spec = read("docs/liquid-glass-spec.md");
 
 const stale = [
   ["js", "main-site/js/liquid-glass.js"],
+  ["js", "main-site/js/glass-blobs.js"],
   ["css", "main-site/css/liquid-glass.css"],
 ].filter(([lang, path]) => !spec.includes(`\`\`\`${lang}\n${read(path)}\`\`\``));
 
