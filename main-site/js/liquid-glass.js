@@ -7,24 +7,15 @@
 //   shapes     each glass element's box is read from the DOM and becomes a
 //              signed distance field; neighbours in a merge group melt
 //              together where they come close
-//   fluid      a shallow water simulation runs inside the shapes. Their
-//              edges are its walls. Pointers, presses and moving panels
-//              push it, and its waves bend the light and swell the edges
 //   optics     Snell refraction through a rounded bezel, colour fringing,
 //              frost, a rim light and a soft shadow
+//   touch      a pressed control swells and springs back, lit from inside
 //
 // While it draws, <html> has the class "liquid-glass" and each element it
 // draws has data-lg. Without WebGL2, or when it is turned off, neither is
 // true and the page's own CSS glass shows instead.
 
 const MAX_SHAPES = 12; // in one merge group
-const MAX_ALL = 32; // in one layer's fluid
-const MAX_SPLATS = 6;
-
-const STEP = 1 / 120; // seconds of fluid per step
-const MAX_STEPS = 4;
-const COURANT = 0.5; // cells a wave crosses per step; under 0.7 to be stable
-const CALM_MS = 3500; // the fluid stops this long after the last push
 const PAD = 44; // room round a shape for its shadow, CSS px
 
 const DEFAULTS = {
@@ -34,9 +25,9 @@ const DEFAULTS = {
   layers: [{ host: "body", select: "[data-glass]", z: 1 }],
   merge: [], // containers whose glass melts together
   mergeDistance: 14, // CSS px; shapes closer than half of this join up
-  cell: 5, // fluid cell, CSS px
   maxDpr: 2,
-  light: [-0.55, -0.83], // towards the light, y down
+  light: [0, -1], // towards the light, y down
+  shade: 0.7, // how strong the shadow is
   live: true, // the source changes every frame
   governor: true, // step down, then off, on a slow device
   onChange: () => {},
@@ -76,91 +67,15 @@ const COPY = `${HEAD}
 uniform sampler2D uTex;
 void main() { o = vec4(texture(uTex, vP / uView).rgb, 1.0); }`;
 
-// Where the liquid may be (r), and the push its container gives it (gb).
-const MASK = `${HEAD}${SDF}
-uniform int uN;
-uniform vec4 uRect[${MAX_ALL}];
-uniform vec4 uRad[${MAX_ALL}];
-uniform vec4 uPush[${MAX_ALL}];
-uniform float uCell;
-void main() {
-  float d = 1e5;
-  vec2 push = vec2(0.0);
-  for (int i = 0; i < uN; i++) {
-    float e = box(vP - uRect[i].xy, uRect[i].zw, uRad[i]);
-    if (e < d) { d = e; push = uPush[i].xy; }
-  }
-  float inside = clamp(0.5 - d / uCell, 0.0, 1.0);
-  o = vec4(inside, push * inside, 1.0);
-}`;
-
-// Shallow water on a staggered grid: x is height, y and z the flow through
-// each cell's right and bottom faces, as shares of the wave speed.
-const FLOW = `${HEAD}
-uniform sampler2D uState;
-uniform sampler2D uMask;
-uniform int uN;
-uniform vec4 uSplat[${MAX_SPLATS}];
-uniform vec2 uKick[${MAX_SPLATS}];
-void main() {
-  ivec2 at = ivec2(gl_FragCoord.xy);
-  ivec2 top = textureSize(uState, 0) - 1;
-  vec2 size = vec2(top + 1);
-  ivec2 r = min(at + ivec2(1, 0), top), b = min(at + ivec2(0, 1), top);
-  ivec2 l = max(at - ivec2(1, 0), ivec2(0)), t = max(at - ivec2(0, 1), ivec2(0));
-  vec4 here = texelFetch(uState, at, 0);
-  // Carried along by its own flow.
-  vec2 back = (gl_FragCoord.xy - here.yz * ${COURANT.toFixed(2)}) / size;
-  vec3 s = texture(uState, back).xyz;
-  vec2 around = 0.25 * (texelFetch(uState, r, 0).yz + texelFetch(uState, l, 0).yz
-    + texelFetch(uState, b, 0).yz + texelFetch(uState, t, 0).yz);
-  vec2 v = mix(s.yz, around, 0.03);
-  v -= ${COURANT.toFixed(2)} * vec2(texelFetch(uState, r, 0).x, texelFetch(uState, b, 0).x)
-    - ${COURANT.toFixed(2)} * here.x;
-  vec3 m = texelFetch(uMask, at, 0).xyz;
-  v += m.yz;
-  float h = s.x;
-  for (int i = 0; i < uN; i++) {
-    vec2 q = vP - uSplat[i].xy;
-    float g = exp(-dot(q, q) / (uSplat[i].z * uSplat[i].z));
-    h += uSplat[i].w * g;
-    v += uKick[i] * g;
-  }
-  // The shapes' edges are walls.
-  v *= min(vec2(texelFetch(uMask, r, 0).x, texelFetch(uMask, b, 0).x), m.x);
-  o = vec4(clamp(h, -1.0, 1.0), clamp(v, -1.0, 1.0), 1.0);
-}`;
-
-const HEIGHT = `${HEAD}
-uniform sampler2D uState;
-uniform sampler2D uMask;
-uniform float uKeep;
-void main() {
-  ivec2 at = ivec2(gl_FragCoord.xy);
-  ivec2 top = textureSize(uState, 0) - 1;
-  ivec2 r = min(at + ivec2(1, 0), top), b = min(at + ivec2(0, 1), top);
-  ivec2 l = max(at - ivec2(1, 0), ivec2(0)), t = max(at - ivec2(0, 1), ivec2(0));
-  vec4 s = texelFetch(uState, at, 0);
-  vec4 sl = texelFetch(uState, l, 0), st = texelFetch(uState, t, 0);
-  float div = s.y - (l.x == at.x ? 0.0 : sl.y) + s.z - (t.y == at.y ? 0.0 : st.z);
-  float h = (s.x - ${COURANT.toFixed(2)} * (1.0 + s.x) * div) * uKeep;
-  // Outside, the height next door, so the rim sees no false cliff.
-  float m = texelFetch(uMask, at, 0).x;
-  float beside = 0.25 * (sl.x + st.x + texelFetch(uState, r, 0).x + texelFetch(uState, b, 0).x);
-  o = vec4(mix(beside, h, step(0.5, m)), s.yz * uKeep, 1.0);
-}`;
-
 const GLASS = `${HEAD}${SDF}
 uniform sampler2D uBack;
-uniform sampler2D uState;
-uniform float uFluid;
 uniform float uPx;
 uniform float uScale;
 uniform int uN;
 uniform vec4 uRect[${MAX_SHAPES}];
 uniform vec4 uRad[${MAX_SHAPES}];
 uniform vec4 uTint[${MAX_SHAPES}];
-uniform vec4 uFx[${MAX_SHAPES}]; // alpha, bezel, frost, unused
+uniform vec4 uFx[${MAX_SHAPES}]; // alpha, bezel, frost, thickness
 uniform float uMerge;
 uniform vec2 uLight;
 uniform vec3 uTouch;
@@ -197,9 +112,6 @@ vec4 cubic(sampler2D s, vec2 uv, vec2 size, float lod) {
   return g0.y * (g0.x * textureLod(s, a, lod) + g1.x * textureLod(s, vec2(b.x, a.y), lod))
     + g1.y * (g0.x * textureLod(s, vec2(a.x, b.y), lod) + g1.x * textureLod(s, b, lod));
 }
-float height(vec2 p) {
-  return cubic(uState, p / uView, vec2(textureSize(uState, 0)), 0.0).x;
-}
 vec3 behind(vec2 p, float blur) {
   float lod = max(log2(max(blur * uScale, 1.0)), 0.0);
   vec2 uv = clamp(p / uView, 0.001, 0.999);
@@ -215,28 +127,14 @@ void main() {
   vec2 p = vP;
   Mat m;
   float d = map(p, m);
-
-  // The liquid's surface here: height, slope, and how it curves.
-  float h = 0.0, curve = 0.0;
-  vec2 wave = vec2(0.0);
-  if (uFluid > 0.0 && d < 10.0) {
-    const float e = 3.0;
-    float c = height(p), l = height(p - vec2(e, 0.0)), r = height(p + vec2(e, 0.0));
-    float t = height(p - vec2(0.0, e)), b = height(p + vec2(0.0, e));
-    h = c * uFluid;
-    wave = vec2(r - l, b - t) / (2.0 * e) * uFluid;
-    curve = (l + r + t + b - 4.0 * c) * uFluid;
-  }
-  d -= clamp(h * 22.0, -3.0, 3.0);
-
   float cover = clamp(0.5 - d * uPx, 0.0, 1.0) * m.fx.x;
 
   // The shadow it drops, outside its own edge only.
-  float shadow = 0.0;
+  float shadow = 0.0, shade = uShade * mix(0.7, 1.2, m.fx.w);
   if (cover < 1.0) {
     float s = dist(p - vec2(0.0, 7.0));
-    shadow = (1.0 - smoothstep(-14.0, 26.0, s)) * uShade;
-    shadow += exp(-max(d, 0.0) * 0.55) * uShade * 0.35;
+    shadow = (1.0 - smoothstep(-14.0, 26.0, s)) * shade;
+    shadow += exp(-max(d, 0.0) * 0.9) * uShade * 0.55;
     shadow *= m.fx.x;
   }
   if (cover <= 0.0) { o = vec4(0.0, 0.0, 0.0, shadow); return; }
@@ -256,9 +154,9 @@ void main() {
   }
 
   // Snell's law through that surface, then down through the glass.
-  vec3 n = normalize(vec3(g * slope - wave * 30.0, 1.0));
+  vec3 n = normalize(vec3(g * slope, 1.0));
   vec3 ray = refract(vec3(0.0, 0.0, -1.0), n, 1.0 / 1.5);
-  vec2 bend = ray.xy / -ray.z * bezel * (1.1 + rise);
+  vec2 bend = ray.xy / -ray.z * bezel * (1.1 + rise) * mix(0.85, 1.25, m.fx.w);
   float blur = m.fx.z * mix(0.12, 1.0, smoothstep(0.0, 0.9, x));
   vec3 col;
   float far = length(bend);
@@ -274,16 +172,15 @@ void main() {
   float tint = m.tint.a * mix(0.3, 1.0, smoothstep(0.0, 0.75, x));
   col = mix(col, m.tint.rgb, tint);
 
-  // Light: a sheen on the bezel, a thin bright rim on the sides facing the
-  // light and away from it, and the waves' own glints and caustics.
+  // Light: a sheen on the bezel, and a thin bright rim on the sides facing
+  // the light and away from it.
   float face = dot(g, uLight);
   float soft = 1.0 - 0.65 * m.tint.a;
   col += (1.0 - x) * (1.0 - x) * (max(face, 0.0) * 0.16 - max(-face, 0.0) * 0.07);
+  // A thin dark line just inside the bright one sets the edge off.
+  col -= exp(-pow((d + 3.0) / 1.2, 2.0)) * 0.09;
   float rim = exp(-pow((d + 0.9) / 0.85, 2.0));
   col += rim * (0.16 + 0.75 * face * face * (face > 0.0 ? 1.0 : 0.6));
-  float glint = dot(wave, -uLight) * 34.0;
-  col += (pow(clamp(glint, 0.0, 1.0), 2.0) * 0.55 - clamp(-glint, 0.0, 1.0) * 0.1) * soft;
-  col += clamp(-curve * 2.4, -0.1, 0.25) * soft;
 
   // Lit from inside where it is pressed.
   vec2 away = p - uTouch.xy;
@@ -377,7 +274,7 @@ export function createLiquidGlass(options = {}) {
   let level = 0; // how far the governor has stepped down
   let W = 1, H = 1, dpr = 1;
   let last = 0, slow = 0, slowFor = 0, loop = 0;
-  let rescan = true, dirty = true, busyUntil = 0, sinceMeasure = 0;
+  let rescan = true, dirty = true, stale = true, busyUntil = 0, sinceMeasure = 0;
   const touch = { x: 0, y: 0, power: 0, target: 0 };
   let pressed = null;
 
@@ -387,10 +284,6 @@ export function createLiquidGlass(options = {}) {
     canvas: i === 0 ? canvas : null,
     items: new Map(), // element to its shape
     shapes: [], // the ones showing
-    sim: null,
-    splats: [],
-    calmAt: 0,
-    debt: 0,
   })).filter((l) => l.host);
 
   /* -- reading the page -- */
@@ -403,7 +296,7 @@ export function createLiquidGlass(options = {}) {
     return {
       el, chain, css: chain[0], group: box, press: 0, pressV: 0, seen: false,
       control: el.matches("button, a, [role=button]"),
-      x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, ax: 0, ay: 0, alpha: 1, radii: [0, 0, 0, 0], tint: [0, 0, 0, 0], frost: 0,
+      x: 0, y: 0, w: 0, h: 0, alpha: 1, radii: [0, 0, 0, 0], tint: [0, 0, 0, 0], frost: 0,
     };
   }
 
@@ -432,7 +325,9 @@ export function createLiquidGlass(options = {}) {
       layer.shapes = [];
       for (const s of layer.items.values()) {
         const r = s.el.getBoundingClientRect();
-        const gone = r.width < 1 || r.height < 1 || s.css.visibility === "hidden";
+        // Off screen counts as gone, so a long page pays for what shows.
+        const gone = r.width < 1 || r.height < 1 || s.css.visibility === "hidden"
+          || r.bottom < -PAD || r.top > H + PAD || r.right < -PAD || r.left > W + PAD;
         let alpha = gone ? 0 : 1;
         for (const css of gone ? [] : s.chain) alpha *= Number(css.opacity);
         if (alpha < 0.01) {
@@ -441,13 +336,8 @@ export function createLiquidGlass(options = {}) {
           continue;
         }
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
-        const vx = s.seen ? x - s.x : 0, vy = s.seen ? y - s.y : 0;
-        if (!s.seen || vx || vy || r.width !== s.w || r.height !== s.h || alpha !== s.alpha) moved = true;
-        // A container that speeds up leaves its liquid behind.
-        s.ax = s.vx - vx;
-        s.ay = s.vy - vy;
-        Object.assign(s, { x, y, w: r.width, h: r.height, vx, vy, alpha, seen: true });
-        if (Math.abs(s.ax) + Math.abs(s.ay) > 0.4) wake(layer);
+        if (!s.seen || x !== s.x || y !== s.y || r.width !== s.w || r.height !== s.h || alpha !== s.alpha) moved = true;
+        Object.assign(s, { x, y, w: r.width, h: r.height, alpha, seen: true });
         const c = s.css;
         s.radii = [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius]
           .map((v) => corner(v, r.width, r.height));
@@ -457,7 +347,11 @@ export function createLiquidGlass(options = {}) {
           s.tint = colour(look);
           moved = true;
         }
-        s.frost = Number(c.getPropertyValue("--lg-frost")) || 0;
+        const frost = Number(c.getPropertyValue("--lg-frost")) || 0;
+        if (frost !== s.frost) {
+          s.frost = frost;
+          moved = true;
+        }
         layer.shapes.push(s);
       }
     }
@@ -479,24 +373,12 @@ export function createLiquidGlass(options = {}) {
     return moved;
   }
 
-  /* -- pushing the liquid -- */
-
-  function wake(layer) {
-    if (still.matches || !tools?.float) return;
-    layer.calmAt = performance.now() + CALM_MS;
-  }
-
-  function push(layer, x, y, radius, lift, vx = 0, vy = 0) {
-    if (still.matches || !tools?.float) return;
-    if (layer.splats.length >= MAX_SPLATS) layer.splats.shift();
-    layer.splats.push([x, y, radius, lift, vx, vy]);
-    wake(layer);
-  }
+  /* -- touch -- */
 
   function under(x, y) {
     for (let i = layers.length - 1; i >= 0; i--) {
       for (const s of layers[i].shapes) {
-        if (Math.abs(x - s.x) <= s.w / 2 && Math.abs(y - s.y) <= s.h / 2) return { layer: layers[i], s };
+        if (Math.abs(x - s.x) <= s.w / 2 && Math.abs(y - s.y) <= s.h / 2) return s;
       }
       if (layers[i].blocks && layers[i].shapes.length) return null;
     }
@@ -504,27 +386,17 @@ export function createLiquidGlass(options = {}) {
   }
 
   const onMove = (e) => {
-    if (!active) return;
-    const hit = under(e.clientX, e.clientY);
-    if (pressed || touch.target) Object.assign(touch, { x: e.clientX, y: e.clientY });
-    if (!hit) return;
-    const limit = (v) => Math.max(-0.35, Math.min(0.35, v * 0.028));
-    push(hit.layer, e.clientX, e.clientY, 15, -0.05, limit(e.movementX || 0), limit(e.movementY || 0));
+    if (active && touch.target) Object.assign(touch, { x: e.clientX, y: e.clientY });
   };
   const onDown = (e) => {
     if (!active) return;
     const hit = under(e.clientX, e.clientY);
     if (!hit) return;
-    push(hit.layer, e.clientX, e.clientY, 16, -0.8);
     Object.assign(touch, { x: e.clientX, y: e.clientY, target: 1 });
-    if (hit.s.control) pressed = hit.s;
+    if (hit.control) pressed = hit;
     stir();
   };
   const onUp = () => {
-    if (touch.target) {
-      const hit = under(touch.x, touch.y);
-      if (hit) push(hit.layer, touch.x, touch.y, 16, 0.4);
-    }
     touch.target = 0;
     pressed = null;
   };
@@ -543,27 +415,24 @@ export function createLiquidGlass(options = {}) {
     [window, "pointermove", onMove], [window, "pointerdown", onDown], [window, "pointerup", onUp],
     [window, "pointercancel", onUp], [window, "resize", stir], [window, "scroll", stir],
     [document, "transitionrun", stir], [document, "transitionend", stir], [document, "animationstart", stir],
+    [document, "pointerover", stir], [document, "focusin", stir],
   ];
+  // Captured, since a scroll inside the page does not bubble.
+  const listen = { passive: true, capture: true };
 
   /* -- GPU resources -- */
 
   function build() {
-    // WebGL2 can always filter half floats, but not always draw to them.
-    const float = Boolean(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
     gl.bindVertexArray(gl.createVertexArray());
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     tools = {
-      float,
       copy: program(gl, COPY),
       glass: program(gl, GLASS),
-      mask: float && program(gl, MASK),
-      flow: float && program(gl, FLOW),
-      height: float && program(gl, HEIGHT),
       source: null, sourceW: 0, sourceH: 0,
       back: null,
+      laid: false, // back holds the picture alone
     };
-    layers.forEach((l) => { l.sim = null; });
   }
 
   function size() {
@@ -580,14 +449,8 @@ export function createLiquidGlass(options = {}) {
     const bw = Math.round(W * scale), bh = Math.round(H * scale);
     free(gl, tools.back);
     tools.back = texture(gl, bw, bh, gl.RGBA8, gl.LINEAR, Math.floor(Math.log2(Math.max(bw, bh))) + 1);
-    for (const l of layers) dropSim(l);
+    tools.laid = false;
     dirty = true;
-  }
-
-  function dropSim(layer) {
-    if (!layer.sim) return;
-    [layer.sim.a, layer.sim.b, layer.sim.mask].forEach((t) => free(gl, t));
-    layer.sim = null;
   }
 
   function draw(tool, target, w, h, set, bounds = [0, 0, W, H]) {
@@ -607,56 +470,7 @@ export function createLiquidGlass(options = {}) {
     gl.uniform1i(at, unit);
   }
 
-  /* -- the fluid -- */
-
   const box4 = (s) => [s.x, s.y, s.w / 2 + s.press, s.h / 2 + s.press];
-
-  function flow(layer, now, dt) {
-    if (now > layer.calmAt) {
-      dropSim(layer);
-      layer.splats = [];
-      return;
-    }
-    const w = Math.ceil(W / opt.cell), h = Math.ceil(H / opt.cell);
-    if (!layer.sim) {
-      const make = () => texture(gl, w, h, gl.RGBA16F, gl.LINEAR);
-      layer.sim = { a: make(), b: make(), mask: make() };
-      layer.debt = STEP;
-    }
-    const sim = layer.sim;
-    layer.debt = Math.min(layer.debt + dt, STEP * MAX_STEPS);
-    const steps = Math.floor(layer.debt / STEP);
-    if (!steps) return;
-    layer.debt -= steps * STEP;
-
-    gl.disable(gl.BLEND);
-    const all = layer.shapes.slice(0, MAX_ALL);
-    const limit = (v) => Math.max(-0.12, Math.min(0.12, v * 0.02)) / steps;
-    draw(tools.mask, sim.mask.fbo, w, h, (at) => {
-      gl.uniform1i(at.uN, all.length);
-      gl.uniform1f(at.uCell, opt.cell);
-      gl.uniform4fv(at.uRect, all.flatMap(box4));
-      gl.uniform4fv(at.uRad, all.flatMap((s) => s.radii));
-      gl.uniform4fv(at.uPush, all.flatMap((s) => [limit(s.ax), limit(s.ay), 0, 0]));
-    });
-    for (let i = 0; i < steps; i++) {
-      const splats = i === 0 ? layer.splats : [];
-      draw(tools.flow, sim.b.fbo, w, h, (at) => {
-        bind(0, sim.a.tex, at.uState);
-        bind(1, sim.mask.tex, at.uMask);
-        gl.uniform1i(at.uN, splats.length);
-        if (!splats.length) return;
-        gl.uniform4fv(at.uSplat, splats.flatMap((s) => s.slice(0, 4)));
-        gl.uniform2fv(at.uKick, splats.flatMap((s) => s.slice(4)));
-      });
-      draw(tools.height, sim.a.fbo, w, h, (at) => {
-        bind(0, sim.b.tex, at.uState);
-        bind(1, sim.mask.tex, at.uMask);
-        gl.uniform1f(at.uKeep, Math.exp(-STEP * 1.4));
-      });
-    }
-    layer.splats = [];
-  }
 
   /* -- drawing -- */
 
@@ -673,10 +487,17 @@ export function createLiquidGlass(options = {}) {
     }
     gl.bindTexture(gl.TEXTURE_2D, tools.source.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    tools.laid = false;
+    return true;
+  }
+
+  // The picture into the texture the glass bends.
+  function lay() {
+    if (tools.laid) return;
     gl.disable(gl.BLEND);
     draw(tools.copy, tools.back.fbo, tools.back.w, tools.back.h, (at) => bind(0, tools.source.tex, at.uTex));
     mips();
-    return true;
+    tools.laid = true;
   }
 
   function mips() {
@@ -698,7 +519,6 @@ export function createLiquidGlass(options = {}) {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const dark = getComputedStyle(root).colorScheme.includes("dark");
-    const fluid = layer.sim ? Math.min(1, (layer.calmAt - performance.now()) / 500) : 0;
     const length = Math.hypot(...opt.light) || 1;
     const picture = target ? tools.under.tex : tools.back.tex;
     for (const list of groups(layer)) {
@@ -711,8 +531,6 @@ export function createLiquidGlass(options = {}) {
       }
       draw(tools.glass, target, w, h, (at) => {
         bind(0, picture, at.uBack);
-        bind(1, layer.sim ? layer.sim.a.tex : picture, at.uState);
-        gl.uniform1f(at.uFluid, Math.max(0, fluid));
         gl.uniform1f(at.uPx, w / W);
         gl.uniform1f(at.uScale, tools.back.w / W);
         gl.uniform1i(at.uN, list.length);
@@ -721,13 +539,13 @@ export function createLiquidGlass(options = {}) {
         gl.uniform4fv(at.uTint, list.flatMap((s) => s.tint));
         gl.uniform4fv(at.uFx, list.flatMap((s) => {
           const half = Math.min(s.w, s.h) / 2;
-          return [s.alpha, Math.min(half, Math.max(10, Math.min(24, Math.max(...s.radii)))), s.frost, 0];
+          return [s.alpha, Math.min(half, Math.max(10, Math.min(24, Math.max(...s.radii)))), s.frost, Math.min(1, Math.max(0, (half - 24) / 120))];
         }));
         gl.uniform1f(at.uMerge, list.length > 1 ? opt.mergeDistance : 0);
         gl.uniform2f(at.uLight, opt.light[0] / length, opt.light[1] / length);
         gl.uniform3f(at.uTouch, touch.x, touch.y, touch.power);
-        gl.uniform1f(at.uFringe, level > 0 ? 0 : 0.07);
-        gl.uniform1f(at.uShade, dark ? 0.34 : 0.17);
+        gl.uniform1f(at.uFringe, level > 0 ? 0 : 0.035);
+        gl.uniform1f(at.uShade, (dark ? 0.34 : 0.17) * opt.shade);
       }, bounds);
     }
   }
@@ -747,6 +565,7 @@ export function createLiquidGlass(options = {}) {
     gl.generateMipmap(gl.TEXTURE_2D);
     paint(layer, back.fbo, back.w, back.h);
     mips();
+    tools.laid = false;
   }
 
   function sheet(layer) {
@@ -791,14 +610,17 @@ export function createLiquidGlass(options = {}) {
       }
       touch.power += (touch.target - touch.power) * Math.min(1, dt * 12);
       const lit = touch.power > 0.01;
-      const wet = layers.some((l) => now < l.calmAt || l.sim);
-      if (active && !opt.live && !moved && !lit && !wet && !dirty) return;
+      if (active && !opt.live && !moved && !lit && !dirty) return;
 
       const picture = opt.source();
-      if (!picture || !upload(picture)) return;
+      if (!picture) return;
+      // A still picture is copied in once, not every time a panel moves.
+      if (opt.live || stale || !tools.source) {
+        if (!upload(picture)) return;
+        stale = false;
+      }
+      lay();
       dirty = false;
-
-      for (const l of layers) if (l.shapes.length) flow(l, now, dt);
 
       const above = layers.slice(1).filter((l) => l.shapes.length);
       if (above.length) {
@@ -812,7 +634,7 @@ export function createLiquidGlass(options = {}) {
           l.ink.drawImage(canvas, 0, 0);
           if (i < above.length - 1) bake(l);
         });
-        upload(picture);
+        lay();
       }
       clear();
       paint(layers[0], null, canvas.width, canvas.height);
@@ -865,7 +687,7 @@ export function createLiquidGlass(options = {}) {
     layers[0].host.prepend(canvas);
     mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
     mutations.observe(root, { attributes: true });
-    events.forEach(([on, type, fn]) => on.addEventListener(type, fn, { passive: true }));
+    events.forEach(([on, type, fn]) => on.addEventListener(type, fn, listen));
   }
 
   return {
@@ -877,16 +699,11 @@ export function createLiquidGlass(options = {}) {
       loop ||= requestAnimationFrame(tick);
     },
     // The source changed, where live is false.
-    invalidate() { dirty = true; },
+    invalidate() { dirty = stale = true; },
     setEnabled(on) { wanted = Boolean(on); },
-    // A drop landing on the glass at a point: power from -1 to 1.
-    splash(x, y, power = 0.5, radius = 14) {
-      const hit = active && under(x, y);
-      if (hit) push(hit.layer, x, y, radius, power);
-    },
     destroy() {
       cancelAnimationFrame(loop);
-      events.forEach(([on, type, fn]) => on.removeEventListener(type, fn));
+      events.forEach(([on, type, fn]) => on.removeEventListener(type, fn, listen));
       mutations.disconnect();
       sizes.disconnect();
       wanted = false;

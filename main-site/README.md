@@ -168,14 +168,13 @@ It goes straight to the browser's downloads on every device.
 
 **Liquid glass.** On High, the panels, buttons and score cards are drawn as
 liquid by `liquid-glass.js`, to `docs/liquid-glass-spec.md`: they bend the
-scene behind them, ripple under a pointer or a press, swell at the edges as
-the ripples arrive, and melt together where they come close, as the tray's
-buttons do when they pour back into its tab. The text and controls on them
-are ordinary page elements and never bend. Low, a browser without WebGL2, a
-reader who asks for less transparency or forced colours, and a device that
-cannot keep up all get the plain frosted glass. Reduced motion keeps the
-glass and stops the ripples. After changing `js/liquid-glass.js` or
-`css/liquid-glass.css`, change the spec's copy too:
+scene behind them, are lit from above, swell under a press, and melt together where they come
+close, as the tray's buttons do when they pour back into its tab. Nothing
+ripples. The text and controls on them are ordinary page elements and never
+bend. Low, a browser without WebGL2, a reader who asks for less transparency
+or forced colours, and a device that cannot keep up all get the plain frosted
+glass. Reduced motion keeps the glass and stops the swelling. After changing
+`js/liquid-glass.js` or `css/liquid-glass.css`, change the spec's copy too:
 `scripts/check-liquid-glass.mjs` fails if they differ.
 
 **Quality.** Settings has High and Low graphics. Low draws one pixel per

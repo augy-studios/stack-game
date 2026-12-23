@@ -1,126 +1,164 @@
 # Liquid glass (portable)
 
-Glass panels that behave like a liquid: they bend the picture behind them
-through a rounded edge, catch the light, ripple when touched, swell where a
-ripple meets the rim, and melt into each other where they come close. It is
-the look recent mobile systems call liquid glass, drawn with real refraction
-and a real fluid simulation, in every browser with WebGL2.
+Glass that behaves the way it does on iOS: bars, menus, trays, floating
+buttons and dialogs that bend what is behind them through a rounded edge, are
+lit from above, grow thicker as they grow larger, and flex when pressed. The
+content under them stays plain. It follows Apple's published rules for Liquid
+Glass and the look of iOS 27, as closely as a web page can.
 
-Drop it into any site that already has frosted "glassmorphism" panels. Two
-files, no dependencies, no build step. The markup stays as it is, and the CSS
-glass a site has now becomes the fallback.
+No dependencies and no build step. The CSS glass a site has now becomes the
+fallback.
 
-## 1. What it is, and what it is not
+## 1. What iOS does, and what this does
 
-Frosted glass is one line of CSS: `backdrop-filter: blur()`. It softens what is
-behind a panel. It cannot bend it, so it reads as a sheet of plastic film.
-Liquid glass needs four things CSS cannot give:
+Apple's own rules, from the Human Interface Guidelines and the WWDC25 session
+"Meet Liquid Glass", with what changed in iOS 27:
 
-| | What the eye sees | How it is done here |
-| --- | --- | --- |
-| **Refraction** | The picture is squeezed and flipped inside the rim, clear at the edge and calm in the middle | Snell's law through a squircle-shaped bezel, with slight colour fringing |
-| **Light** | A thin bright line on the sides facing the light and away from it | A rim light from the bezel's own slope |
-| **Liquid** | Ripples that spread, bounce off the panel's edges and make them bulge | A shallow water simulation whose walls are the panels |
-| **Cohesion** | Neighbours that stretch towards each other and join | Each panel is a distance field, joined with a smooth minimum |
-
-**Text never bends.** The canvas draws the glass alone. Labels, icons and
-controls are ordinary DOM on top, so they stay sharp, selectable and readable
-by a screen reader.
-
-### The one real requirement
-
-The glass can only bend a picture it can read. That means **something you can
-hand to WebGL**: a canvas, a video, or an image that covers the viewport. No
-browser lets a page read its own rendered DOM.
-
-| What is behind the glass | Use |
+| On iOS | Here |
 | --- | --- |
-| A game, map, visualiser or 3D scene on a canvas | That canvas. Section 5.1 |
-| A video or a photo, full screen | It, drawn to a canvas the way it is fitted. Section 5.2 |
-| A flat colour, a gradient or CSS blobs | The same background painted on a canvas. Section 5.2 |
-| Scrolling text and cards, under a sticky bar | **Not this.** The glass would paint over them. Keep `backdrop-filter` there |
+| Glass is a layer for **controls and navigation** that floats over the content. "Don't use Liquid Glass in the content layer." | The same. Cards, tables, lists and page sections are plain surfaces. Section 3 |
+| **Lensing**: the edges bend the real content behind them | The same in Chromium, by an SVG displacement filter. Over a full-screen canvas, in every browser with WebGL2 |
+| Never **glass on glass**: things on a panel use fills | The same. Buttons and fields in a panel keep ordinary fills |
+| Larger glass is **thicker**: more bend, softer scattering, a deeper shadow | The same, by the element's size |
+| Light from **straight above**, highlights on the top and bottom edges, a **darkened edge** round the glass (iOS 27) | The same |
+| Complex content is **diffused more** than in iOS 26 (iOS 27) | More frost and tint than a clear lens would have |
+| Pressed, it **flexes** and lights up from within | It swells on a spring and brightens |
+| Neighbouring glass **merges** | Over a canvas only. An SVG filter shapes one element at a time |
+| Small glass **flips between light and dark** with what is behind it | Not done. A page cannot read what is behind an element. The tint follows the site's light or dark mode, and is strong enough to read over either |
+| Shadows deepen over text and fade over plain backgrounds | Not done, for the same reason. The shadow is soft throughout |
+| A **slider** from ultra clear to fully tinted (iOS 27) | A High and Low setting. Section 6 |
+| Reduce Transparency, Increase Contrast and Reduce Motion change it | Reduced transparency and forced colours turn it off. Reduced motion stops the flexing |
 
-A page can mix them: liquid for panels over the wallpaper, frosted for a bar
-that content scrolls under.
+There are **no ripples**. iOS has none: its glass is still until it is touched
+or moved. Nothing on a panel wobbles while it is being read.
 
-## 2. How a frame is made
+Sources: Apple's [Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+and [Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/);
+for iOS 27, [MacRumors](https://www.macrumors.com/2026/06/10/how-liquid-glass-is-changing-in-ios-27/)
+and [liquidglassdesign.com](https://liquidglassdesign.com/blog/ios-27-liquid-glass-changes).
 
-1. The page draws its picture. In the same task, the glass copies it to a
-   texture and builds its mipmaps, which is where the frost comes from.
-2. Each glass element's box, corner radii, opacity and tint are read from the
-   DOM. Whatever moves an element (a transition, a scroll, a layout change)
-   moves its glass, with nothing to keep in step by hand.
-3. While something has stirred it lately, the fluid takes up to four fixed
-   steps of 1/120 s.
-4. Each merge group is drawn as one quad, its shapes joined into one surface.
+## 2. Two ways to draw it
 
-### The fluid
+| | The lens, `glass-page.js` | The canvas, `liquid-glass.js` |
+| --- | --- | --- |
+| For | Ordinary pages, maps included | A game or scene drawn on one full-screen canvas |
+| Bends | The real page: text, pictures, map tiles, anything | That canvas, and nothing else |
+| How | An SVG filter shaped to each element, as its `backdrop-filter` | A WebGL2 shader over a copy of the canvas |
+| Works in | Chrome, Edge and other Chromium browsers, Android apps that run in them included | Every browser with WebGL2 |
+| Elsewhere | Frosted glass with the same lit edges | The page's own CSS glass |
 
-A height field and a flow, in two half-float textures on a grid of 5 px cells:
+Safari and Firefox accept an SVG filter in `backdrop-filter` and then draw
+nothing for it, and `@supports` cannot tell. Every browser on an iPhone is
+Safari underneath, so an iPhone gets frosted glass from the lens.
 
-```text
-flow    v  = v carried along by v  -  c * slope of h  +  pushes
-height  h  = (h  -  c * (1 + h) * divergence of v) * damping
+**Text on the glass never bends.** Only what is behind it does.
+
+## 3. What is glass and what is not
+
+1. **List the glass a site has.** Search the CSS for `backdrop-filter`, and for
+   the shared class (`.glass`) in the markup and scripts.
+2. **Sort each one:**
+
+| Glass | Plain |
+| --- | --- |
+| Sticky and fixed bars, sidebars that float over content | Cards, tiles, stat boxes, list rows, tables |
+| Menus, dropdowns, search suggestions, tooltips, toasts | Page sections and forms |
+| Edge trays, floating buttons, map and game controls | Search boxes and buttons that sit in the page |
+| Dialogs, sheets and side panels | Anything inside another piece of glass |
+
+3. **Plain means calm.** Content cards take the `--card` fill and
+   `--card-shadow`, with no `backdrop-filter`, on High and Low alike:
+
+```css
+.card { background: var(--card); box-shadow: var(--card-shadow); backdrop-filter: none; -webkit-backdrop-filter: none; }
 ```
 
-- It is a **staggered grid**: flow lives on the faces between cells. Without
-  that, the height breaks into a checkerboard.
-- A face is open only when the cells on both sides are inside a shape, so
-  **every panel is a basin** and waves bounce off its rim. Where two panels
-  melt together the liquid runs between them.
-- A wave crosses half a cell a step. Past about 0.7 the simulation explodes.
-- It is pushed by a pointer moving over the glass, by a press and its release,
-  and by the panel itself: one that speeds up or stops leaves its liquid
-  sloshing.
-- It stops 3.5 seconds after the last push and gives its memory back.
+   Where cards and panels share a class, leave the class for the panels and
+   override it for the cards.
+4. **Tint only what matters.** One primary button may take the brand colour.
+   When everything is tinted, nothing stands out.
 
-Its slope tilts the glass, so ripples bend the picture. Its height moves the
-rim in or out by up to 3 px. Its curve brightens and darkens, as sunlight does
-on the floor of a pool.
-
-### The bezel
-
-The surface rises from the rim along `(1 - (1 - x)^4)^(1/4)`, `x` going from 0
-at the rim to 1 at the bezel's inner edge. That is steep at the rim and meets
-the flat middle with no visible line, where a circle's arc leaves one. The
-bezel's width follows the corner radius, from 10 to 24 px, and is never more
-than half the shape.
-
-Frost and tint both fade towards the rim. The middle is calm enough to read
-on; the rim is clear enough to see the bend.
-
-## 3. The files
+## 4. The files
 
 | File | What it is |
 | --- | --- |
-| `liquid-glass.js` | The renderer, section 9. Copy it unchanged. |
-| `liquid-glass.css` | What it needs of the page, section 8. Copy it unchanged. |
-| A few lines of your own | Which elements are glass, how they stack, what is behind them. Sections 4 to 6. |
+| `liquid-glass.css` | Section 8. Copy it unchanged. |
+| `glass-page.js` | The lens, the background shapes and the High and Low setting, section 9. Copy it unchanged. |
+| `liquid-glass.js` | The renderer for a full-screen canvas, section 10. Copy it unchanged, and only where there is such a canvas. |
+| `glass.js` | A few lines of your own, below: what is glass here. |
 
-## 4. Fitting it to a site
-
-1. **List the glass.** Search the CSS for `backdrop-filter`. Each hit is a
-   candidate. Leave out anything that content scrolls under.
-2. **Leave its CSS alone.** It is what shows before the first frame and
-   wherever the liquid cannot run. While the liquid draws, the stylesheet
-   blanks each element's background, border, shadow and `backdrop-filter`.
-3. **Do not put glass on glass.** Buttons, fields and chips inside a panel keep
-   their ordinary fills. Glass is for what floats over the picture.
-4. **Give each kind a tint and a frost** (section 6).
-5. **Check the stacking** (section 5.3).
-6. If the site has a service worker, **add both files to its precache list**
-   and bump its version.
+Load `liquid-glass.css` before the site's own CSS, and `glass.js` as a module.
+If the site has a service worker, **add every new file to its precache list**
+and bump its version.
 
 ## 5. Wiring
 
-### 5.1 A page that draws every frame
+### 5.1 An ordinary page
+
+```js
+import { startGlass } from "./glass-page.js";
+
+startGlass({
+  lens: [
+    { select: ".site-header", under: true }, // a menu hangs inside it
+    ".dropdown", ".tray-tab", ".tray .glass-btn", ".modal", ".toast",
+  ],
+});
+```
+
+- Elements that come and go are found by themselves. A new size gets a new
+  filter.
+- **`under: true`** is for glass that has other glass inside it, such as a bar
+  with a dropdown. Its own glass moves to `::before`, so the bar needs a
+  `position` and a `z-index`, and no `::before` of its own.
+- `shapes: false` leaves out the background shapes, for a page with a map, a
+  scene or a picture of its own.
+
+**What an element can see.** A `backdrop-filter` only sees up to the nearest
+ancestor that has a `backdrop-filter`, `filter`, `opacity` under 1, `mask`,
+`clip-path` or blend mode. Under one of those the glass goes blank. The usual
+culprit is a dialog's backdrop, so on High let it dim and nothing else:
+
+```css
+.liquid-glass .modal-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color 0.2s ease, visibility 0s linear 0s;
+}
+.liquid-glass .modal-backdrop.hidden {
+  opacity: 1;
+  background-color: transparent;
+  transition: background-color 0.18s ease, visibility 0s linear 0.18s;
+}
+```
+
+The dialog itself may still fade and slide. Its own `opacity` does no harm.
+
+### 5.2 The shapes behind the page
+
+Glass over one flat colour has nothing to bend, so `glass-page.js` puts a few
+flat shapes behind the page: one every 460 px or so, which is about five on a
+desktop screen and two on a phone. **Keep them few and far apart.** They are a
+hint of texture and not a pattern.
+
+- No gradients, orbs or blobs. Flat fills and outlines in the theme's tint.
+- They are drawn again when the theme, the mode or the window changes, and
+  show only on High.
+- The page's colour has to be on `body`, with none on `html`, or `body` paints
+  over them.
+- The outline is 7% ink. Past 8%, muted text on the page drops under 4.5:1.
+
+### 5.3 A full-screen canvas
 
 ```js
 import { createLiquidGlass } from "./liquid-glass.js";
 
 const glass = createLiquidGlass({
   source: () => sceneCanvas,
-  layers: [{ host: "body", z: 1, select: ".panel, .toolbar button, .score" }],
+  layers: [
+    { host: "body", z: 1, select: ".toolbar button, .score" },
+    { host: "#settings-backdrop", z: -1, select: ".dialog", blocks: true },
+  ],
   merge: [".toolbar"],
 });
 
@@ -131,115 +169,34 @@ function frame(now) {
 }
 ```
 
-**`glass.frame()` must follow the drawing in the same task.** A WebGL canvas's
-picture is thrown away once the task ends, unless it was made with
-`preserveDrawingBuffer`, which costs speed. Called any later, the glass bends
-black.
-
-### 5.2 A page with a still background
-
-Paint the background on a fixed canvas, let the module run its own loop, and
-set `live: false` so nothing is drawn while nothing moves:
-
-```js
-const canvas = document.querySelector("#backdrop"); // fixed, inset 0, z-index 0
-const ctx = canvas.getContext("2d");
-
-function paint() {
-  const w = (canvas.width = innerWidth * devicePixelRatio);
-  const h = (canvas.height = innerHeight * devicePixelRatio);
-  const sky = ctx.createLinearGradient(0, 0, w, h);
-  sky.addColorStop(0, "#ffd6e8");
-  sky.addColorStop(1, "#c9e4ff");
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, h);
-  // For a photo fitted like object-fit: cover, drawImage it here.
-}
-
-const glass = createLiquidGlass({ source: () => canvas, live: false });
-glass.start();
-
-paint();
-addEventListener("resize", () => { paint(); glass.invalidate(); });
-```
-
-Call `glass.invalidate()` whenever the picture changes, a theme switch
-included. For a video, leave `live` as it is.
-
-- A flat background has nothing to bend. Give it some shape: soft blobs, a
-  photo, a pattern.
-- An image or video from another origin needs CORS headers and
-  `crossorigin="anonymous"`. Without them the browser refuses to let WebGL read
-  it, and the module turns itself off.
-- The source is stretched to the viewport, top left to bottom right. Anything
-  fitted another way has to be drawn to a canvas that way first.
-
-### 5.3 Stacking, and layers
-
-The glass is one canvas, so everything on it sits at one depth:
-
-```text
-z 0    the picture
-z 1    the glass canvas
-z 2+   the glass elements, now see-through, with their text
-```
-
-**Every glass element must stack above the canvas.** One with no `z-index` ends
-up under its own glass and its label vanishes.
-
-Something that opens *over* other glass, such as a dialog or a chat window,
-needs a layer of its own. Otherwise the text of the panel below shows through:
-
-```js
-layers: [
-  { host: "body", z: 1, select: ".panel, .toolbar button" },
-  { host: "#settings-backdrop", z: -1, select: ".dialog", blocks: true },
-]
-```
-
-- `host` is the element the layer's canvas goes in. For a dialog, use its own
-  full-screen backdrop. With `z: -1` the canvas lands over the backdrop's
-  dimming and under the dialog, and fades in and out with the backdrop.
-- The host must be a stacking context that covers the viewport (`position:
-  fixed; inset: 0` and a `z-index`), with **no transform or filter**, or the
-  canvas inside it is placed wrongly.
-- `blocks: true` stops pointers from rippling the glass underneath.
-- Upper glass bends the glass below it, though not that glass's text, which it
-  covers cleanly.
-- List layers bottom to top. One with nothing showing costs nothing.
-
-### 5.4 Merging
-
-Name a container in `merge` and the glass inside it becomes one surface.
-Shapes closer than half of `mergeDistance` join, and a little further apart
-they lean towards each other. The default of 14 suits an 8 px gap: apart at
-rest, touching when a pressed one swells.
-
-The best use is motion. A menu whose items slide back into its button on
-closing will pour into it, from ordinary CSS transforms:
-
-```css
-.liquid-glass .menu.closed > * {
-  translate: 0 calc(var(--i) * -52px);
-  scale: 0.85;
-  opacity: 0;
-  transition: translate 0.34s, scale 0.34s, opacity 0.27s;
-}
-```
-
-One group holds up to 12 shapes, and one layer's fluid up to 32.
-
-### 5.5 Options and methods
+- **`glass.frame()` must follow the drawing in the same task.** A WebGL
+  canvas's picture is thrown away once the task ends. Called any later, the
+  glass bends black.
+- The canvas must cover the viewport. The source is stretched to it, top left
+  to bottom right.
+- **Everything glass must stack above the glass canvas** (`z`), or its label
+  vanishes under its own glass.
+- A dialog that opens over other glass needs a layer of its own, hosted by its
+  full-screen backdrop, with `z: -1`: over the dimming and under the panel.
+  The host must be a stacking context with no transform. `blocks: true` keeps
+  touches off the glass beneath.
+- The canvas cannot see DOM. Glass that slides over DOM content belongs to the
+  lens, and stays out of `layers`.
+- `merge` names containers whose glass melts together when closer than half of
+  `mergeDistance`. One group holds up to 12 shapes.
+- A page that draws only now and then sets `live: false`, calls `start()`, and
+  calls `invalidate()` when its picture changes.
+- An image or video from another origin needs CORS headers.
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `source` | none | Returns the canvas, video or image behind the glass, or `null` to skip a frame |
-| `layers` | one, on `body`, for `[data-glass]` | Section 5.3 |
+| `layers` | one, on `body`, for `[data-glass]` | `{ host, z, select, blocks }`, bottom to top |
 | `merge` | `[]` | Selectors of containers whose glass melts together |
 | `mergeDistance` | `14` | How far apart shapes start to reach for each other, px |
-| `cell` | `5` | The fluid's grid, px. Smaller is finer, slower to cross, and dearer |
 | `maxDpr` | `2` | The sharpest the glass is drawn |
-| `light` | `[-0.55, -0.83]` | Towards the light, y down. The default is up and to the left |
+| `light` | `[0, -1]` | Towards the light, y down. The default is straight up |
+| `shade` | `0.7` | How strong the shadow is |
 | `live` | `true` | `false` draws only when something changes |
 | `governor` | `true` | Steps down on a slow device, section 7 |
 | `onChange` | none | Called with `true` or `false` as the liquid starts or stops |
@@ -249,83 +206,180 @@ One group holds up to 12 shapes, and one layer's fluid up to 32.
 | `frame(now)` | Draws one frame |
 | `start()` | Runs its own loop instead |
 | `invalidate()` | With `live: false`, says the picture changed |
-| `splash(x, y, power, radius)` | Drops something on the glass, in viewport px. `power` runs from -1 to 1. Good for a score going up or a message arriving |
-| `setEnabled(on)` | For a quality or battery setting |
+| `setEnabled(on)` | For the quality setting |
 | `active` | Whether it is drawing now |
 | `destroy()` | Removes everything it added |
 
-## 6. Tint, frost and reading
-
-Two registered custom properties, set on the glass element:
-
-| Property | Type | Default | |
-| --- | --- | --- | --- |
-| `--lg-tint` | colour | transparent | Laid over the bent picture, full strength in the middle and 30% at the rim |
-| `--lg-frost` | number | 3 | Blur in the middle, px |
-
-Starting points, with `--bg` as the page colour:
+Each element's tint and frost are two custom properties:
 
 ```css
-/* Icons and short labels: mostly clear. Light mode often needs about 45%. */
-.toolbar button { --lg-tint: color-mix(in srgb, var(--bg) 26%, transparent); }
-
-/* Numbers and chips. */
-.score { --lg-tint: color-mix(in srgb, var(--bg) 52%, transparent); --lg-frost: 5; }
-
-/* Anything with sentences in it. */
-.panel, .dialog { --lg-tint: color-mix(in srgb, var(--bg) 68%, transparent); --lg-frost: 14; }
-
-/* The one button that matters. */
-.primary { --lg-tint: color-mix(in srgb, var(--brand) 66%, transparent); }
+.toolbar button { --lg-tint: color-mix(in srgb, var(--bg) 46%, transparent); }
+.score { --lg-tint: color-mix(in srgb, var(--bg) 64%, transparent); --lg-frost: 6; }
+.dialog { --lg-tint: color-mix(in srgb, var(--bg) 72%, transparent); --lg-frost: 14; }
 ```
 
-**Reading comes first.** Glass over a moving picture has no fixed contrast, so
-measure against the brightest and the darkest thing that can pass behind it.
-Aim for 4.5:1 on text and 3:1 on icons. If it falls short, raise the tint. More
-frost evens the background out but does not change how light it is.
+**The optics.** The surface rises from the rim along `(1 - (1 - x)^4)^(1/4)`,
+steep at the rim and level in the middle with no visible line. Light bends
+through it by Snell's law. The lens uses the slope of the same curve.
 
-- Keep a panel's padding at least as wide as its bezel (up to 24 px), so no
-  text sits where the picture bends.
-- In dark mode set `color-scheme: dark` on the root. The shadow deepens to
-  match.
-- Colours must resolve to sRGB, which hex, `rgb()`, `hsl()` and `color-mix(in
-  srgb, ...)` all do.
+## 6. The High and Low setting
 
-## 7. When it steps aside
+Every site offers it, in its settings window, or in the theme window where
+there is no settings window. High is liquid glass and the default. Low is the
+plain frosted CSS glass, and no filter or shader is built.
 
-`<html>` has the class `liquid-glass` only while the liquid is drawing.
-Everything else falls back to the CSS glass the site already had:
+```html
+<p class="theme-section-label">Graphics</p>
+<div class="mode-toggle" role="group" aria-label="Graphics quality">
+  <button class="mode-btn" type="button" data-glass-quality="high" aria-pressed="true">High</button>
+  <button class="mode-btn" type="button" data-glass-quality="low" aria-pressed="false">Low</button>
+</div>
+<p class="mode-note">High is liquid glass. Low is plain frosted glass, for a slower device.</p>
+```
+
+`glass-page.js` handles the buttons and keeps the choice in this browser, as
+`uwu_quality`. A picker drawn by script needs `renderQuality()` once it is in
+the page. Check that the site's own handler for `.mode-btn` ignores a button
+with no `data-mode`.
+
+A site that has a quality setting already uses that one: pass
+`chosen: { get, on }` to `startGlass`, or call `setEnabled()`.
+
+## 7. Reading, falling back and cost
+
+**Reading comes first.** Anything can scroll under a bar, so measure text
+against the brightest and the darkest thing that can: 4.5:1 for text, 3:1 for
+icons. The default tint, 62% of the page colour, holds that for `--ink`. It
+does not for `--muted`, so labels on a bar use `--ink`. More frost evens the
+background out but does not change how light it is.
+
+Tune with `--lens-tint`, `--lens-tint-large`, `--lens-light`, `--lens-edge` and
+`--lens-drop`, on the root or on one element.
 
 | When | What happens |
 | --- | --- |
-| No WebGL2, or no `@property` | Never starts |
+| Not Chromium | The lens gives frosted glass with lit edges |
+| No WebGL2, or no `@property` | The canvas glass never starts |
+| Graphics set to Low | Off, until it is set to High |
 | `prefers-reduced-transparency`, or forced colours | Off, and back on if it changes |
-| `prefers-reduced-motion` | The glass stays. No ripples, no swelling |
-| No half-float render targets | The glass stays, without the fluid |
-| About 2 s under 25 frames a second | Fewer pixels and no fringing. If it is still slow, off until the page reloads |
-| The GPU drops the context | Off, then rebuilt if the browser restores it |
-| A shader fails, or the source cannot be read | Off, with one warning in the console |
+| `prefers-reduced-motion` | The glass stays. No flexing |
+| About 2 s under 25 frames a second | The canvas glass drops to fewer pixels, then off. The lens goes plain for the visit |
+| The GPU drops the context, or a shader fails | The canvas glass turns off, with a warning in the console |
 
-Offer it as part of an existing quality setting where there is one. A "low"
-setting should call `setEnabled(false)`.
+`<html>` has the class `liquid-glass` only while the glass is on. Everything
+else is the CSS glass the site already had.
 
-### What it costs
-
-Per frame: one copy of the source, one set of mipmaps, and one quad per group,
-which pays only for the pixels it covers. The fluid adds two small passes a
-step, only while it is moving. Reading the boxes takes a fraction of a
-millisecond, every frame while something moves and every twentieth otherwise.
-An open upper layer costs a second pass over the picture.
-
-To spend less, in this order: lower `maxDpr` to 1.5, make fewer things glass,
-raise `cell` to 7.
+**Cost.** A lens costs one filter pass over its own area whenever what is
+behind it changes, so a few bars and buttons are cheap and a screen full of
+glass is not. That is one more reason for keeping cards plain.
 
 ## 8. liquid-glass.css
 
 ```css
-/* Liquid glass, for liquid-glass.js. It waits for the liquid-glass class, so
-   a page's plain CSS glass shows until the liquid draws, and wherever it
-   cannot. Each element's own --lg-tint and --lg-frost go in the page's CSS. */
+/* Liquid glass, for glass-page.js and liquid-glass.js. Everything waits for
+   the liquid-glass class on the root, so a page's plain CSS glass shows
+   until then, on the Low setting, and wherever the liquid cannot run. */
+
+/* ---- content cards: plain, calm surfaces, never glass ---- */
+:root {
+  --glass-page: color-mix(in srgb, var(--brand, #ccffcc) 10%, var(--bg, #eef2f0));
+  --card: color-mix(in srgb, #ffffff 72%, var(--glass-page));
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+:root[data-mode="dark"] {
+  --card: color-mix(in srgb, #ffffff 6%, var(--glass-page));
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* ---- the lens: glass over the real page, by glass-page.js ---- */
+
+/* The bend, set by the script where the browser can do it. */
+@property --lens-bend {
+  syntax: "*";
+  inherits: false;
+}
+:root {
+  --lens-tint: color-mix(in srgb, var(--bg, #eef2f0) 62%, transparent);
+  --lens-tint-large: color-mix(in srgb, var(--bg, #eef2f0) 78%, transparent);
+  --lens-light: rgba(255, 255, 255, 0.9);
+  --lens-light-low: rgba(255, 255, 255, 0.5);
+  --lens-edge: rgba(0, 0, 0, 0.12);
+  --lens-drop: rgba(0, 0, 0, 0.1);
+}
+:root[data-mode="dark"] {
+  --lens-light: rgba(255, 255, 255, 0.42);
+  --lens-light-low: rgba(255, 255, 255, 0.2);
+  --lens-edge: rgba(0, 0, 0, 0.5);
+  --lens-drop: rgba(0, 0, 0, 0.34);
+}
+/* Light from straight above: a bright line on the top edge, a fainter one
+   on the bottom, a thin dark edge round both, and a soft shadow. */
+.liquid-glass [data-lens] {
+  --lens-lit: inset 0 1px 0.5px var(--lens-light), inset 0 -1px 0.5px var(--lens-light-low), 0 0 0 0.75px var(--lens-edge);
+  background-color: var(--lens-tint) !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: blur(7px) saturate(1.5) !important;
+  backdrop-filter: blur(4px) var(--lens-bend,) blur(1.5px) saturate(1.5) !important;
+  box-shadow: var(--lens-lit), 0 4px 14px var(--lens-drop) !important;
+}
+/* Larger glass is thicker: more frost and tint, and a deeper shadow. */
+.liquid-glass [data-lens~="large"] {
+  background-color: var(--lens-tint-large) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
+  backdrop-filter: blur(9px) var(--lens-bend,) blur(2px) saturate(1.5) !important;
+  box-shadow: var(--lens-lit), 0 14px 40px var(--lens-drop) !important;
+}
+/* A bar that holds menus wears its glass on ::before. On the bar itself, it
+   would become the only thing the menus inside it could see and bend. */
+.liquid-glass [data-lens~="under"] {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.liquid-glass [data-lens~="under"]::before {
+  --lens-bend: inherit;
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: var(--lens-tint);
+  -webkit-backdrop-filter: blur(7px) saturate(1.5);
+  backdrop-filter: blur(4px) var(--lens-bend,) blur(1.5px) saturate(1.5);
+}
+/* Pressed, a control flexes and lights up. */
+.liquid-glass :is(button, a, [role="button"])[data-lens] {
+  transition: scale 0.35s cubic-bezier(0.3, 1.9, 0.5, 1), background-color 0.2s ease;
+}
+.liquid-glass :is(button, a, [role="button"])[data-lens]:active {
+  scale: 1.07;
+  background-color: color-mix(in srgb, #ffffff 22%, var(--lens-tint)) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .liquid-glass :is(button, a, [role="button"])[data-lens]:active { scale: none; }
+}
+
+/* A few flat shapes far apart on the page, painted by glass-page.js in this
+   element's own colours. */
+.glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  visibility: hidden;
+  transition: none;
+  /* Opaque, so overlaps add up to nothing darker. Past 8% the muted text on
+     the page itself drops under 4.5:1. */
+  background-color: var(--glass-page);
+  color: color-mix(in srgb, var(--brand-ink, #1f6b3d) 7%, var(--glass-page));
+  outline-color: color-mix(in srgb, var(--brand-ink, #1f6b3d) 3.5%, var(--glass-page));
+}
+.liquid-glass .glass-backdrop { visibility: visible; }
+
+/* ---- glass over a full-screen canvas, by liquid-glass.js ---- */
 
 @property --lg-tint {
   syntax: "<color>";
@@ -336,9 +390,8 @@ raise `cell` to 7.
 @property --lg-frost {
   syntax: "<number>";
   inherits: false;
-  initial-value: 3;
+  initial-value: 4;
 }
-
 .lg-canvas {
   position: fixed;
   inset: 0;
@@ -346,7 +399,6 @@ raise `cell` to 7.
   height: 100%;
   pointer-events: none;
 }
-
 /* The canvas draws all of this now. */
 .liquid-glass [data-lg] {
   background: transparent !important;
@@ -357,7 +409,350 @@ raise `cell` to 7.
 }
 ```
 
-## 9. liquid-glass.js
+## 9. glass-page.js
+
+```js
+// Liquid glass for an ordinary page: its bars, menus, trays, floating buttons
+// and dialogs bend the real page behind them, as they do on iOS. Content
+// cards stay plain. The same file in every app; what differs is in glass.js.
+//
+//   lens      each glass element gets an SVG displacement filter shaped to
+//             it, used as its backdrop-filter. Only Chromium draws that;
+//             elsewhere the CSS gives frosted glass with the same lit edges
+//   shapes    a few flat shapes far apart behind the page
+//   quality   the High and Low graphics setting
+//
+// While it is on, <html> has the class "liquid-glass" and each element it
+// shapes has data-lens. For glass over a full-screen canvas, see
+// liquid-glass.js.
+
+/* ---- graphics quality: high is liquid, low is the plain CSS glass ---- */
+
+const QUALITY_KEY = "uwu_quality";
+const listeners = new Set();
+let quality = null;
+
+export function getQuality() {
+  if (quality) return quality;
+  try {
+    quality = localStorage.getItem(QUALITY_KEY) === "low" ? "low" : "high";
+  } catch {
+    quality = "high";
+  }
+  return quality;
+}
+
+export function setQuality(value) {
+  quality = value === "low" ? "low" : "high";
+  try {
+    localStorage.setItem(QUALITY_KEY, quality);
+  } catch { /* kept for this visit */ }
+  renderQuality();
+  listeners.forEach((fn) => fn(quality));
+}
+
+export function onQuality(fn) {
+  listeners.add(fn);
+}
+
+// Marks the chosen button. Call it again after drawing the picker in script.
+export function renderQuality() {
+  document.querySelectorAll("[data-glass-quality]").forEach((el) => {
+    const on = el.dataset.glassQuality === getQuality();
+    el.classList.toggle("active", on);
+    el.setAttribute("aria-pressed", String(on));
+  });
+}
+
+export function bindQuality() {
+  document.addEventListener("click", (e) => {
+    const pick = e.target.closest?.("[data-glass-quality]");
+    if (pick) setQuality(pick.dataset.glassQuality);
+  });
+  addEventListener("storage", (e) => {
+    if (e.key !== QUALITY_KEY) return;
+    quality = null;
+    renderQuality();
+    listeners.forEach((fn) => fn(getQuality()));
+  });
+  renderQuality();
+}
+
+/* ---- the shapes: few, flat, and in the theme's own tint ---- */
+
+const TILE = 460; // CSS px between one shape and the next
+
+function shape(ctx, kind, line, fill) {
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = line;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  if (kind === 0) ctx.arc(0, 0, 40, 0, Math.PI * 2);
+  else if (kind === 1) ctx.roundRect(-36, -36, 72, 72, 18);
+  else if (kind === 2) ctx.roundRect(-54, -18, 108, 36, 18);
+  else {
+    ctx.moveTo(0, -38);
+    ctx.lineTo(38, 27);
+    ctx.lineTo(-38, 27);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+}
+
+function createShapes() {
+  const canvas = document.createElement("canvas");
+  canvas.className = "glass-backdrop";
+  canvas.setAttribute("aria-hidden", "true");
+  document.body.prepend(canvas);
+  const ctx = canvas.getContext("2d");
+  let last = "";
+  let queued = 0;
+
+  function paint() {
+    queued = 0;
+    const css = getComputedStyle(canvas);
+    const box = canvas.getBoundingClientRect();
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    const w = Math.round((box.width || innerWidth) * ratio);
+    const h = Math.round((box.height || innerHeight) * ratio);
+    const look = [w, h, css.backgroundColor, css.color, css.outlineColor].join();
+    if (look === last) return;
+    last = look;
+    canvas.width = w;
+    canvas.height = h;
+    ctx.fillStyle = css.backgroundColor;
+    ctx.fillRect(0, 0, w, h);
+    ctx.lineJoin = "round";
+    for (let row = 0; (row - 0.5) * TILE * ratio < h; row++) {
+      for (let column = 0; (column - 1) * TILE * ratio < w; column++) {
+        // One to a tile, every other row half a tile along, none in line.
+        const n = column * 7 + row * 13;
+        const x = (column + (row % 2 ? 0.05 : 0.55) + ((n * 5) % 9) / 40) * TILE;
+        const y = (row + 0.3 + ((n * 3) % 8) / 32) * TILE;
+        ctx.setTransform(ratio, 0, 0, ratio, x * ratio, y * ratio);
+        ctx.rotate(((n % 12) * Math.PI) / 6);
+        shape(ctx, (column + row * 3) % 4, css.color, css.outlineColor);
+      }
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  // The theme is attributes on the root or the body. Read again a little
+  // later, in case the page fades its colours across.
+  const queue = () => { queued ||= requestAnimationFrame(paint); };
+  const themed = () => { queue(); setTimeout(queue, 350); };
+  const watch = new MutationObserver(themed);
+  watch.observe(document.documentElement, { attributes: true });
+  watch.observe(document.body, { attributes: true });
+  new ResizeObserver(queue).observe(canvas);
+  paint();
+}
+
+/* ---- the lens ---- */
+
+const SVG = "http://www.w3.org/2000/svg";
+// The others accept an SVG filter behind an element and then draw nothing.
+const BENDS = /Chrome\/\d/.test(navigator.userAgent);
+const LARGE = 150; // px; glass this deep and wide counts as large
+
+let sheet = null; // the <svg> the filters live in
+const filters = new Map(); // size and shape to { id, node }
+let count = 0;
+
+// Red and green say how far each pixel's light is bent across and down: not
+// at all in the middle, steeply at the rim, by the slope of a squircle.
+function bendMap(w, h, r, bezel, flush) {
+  const scale = Math.min(1, Math.sqrt(160000 / (w * h)));
+  const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+  const canvas = Object.assign(document.createElement("canvas"), { width: cw, height: ch });
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(cw, ch);
+  // A bar flush with the screen's sides only bends along its free edge.
+  const wide = flush ? 200 : 0;
+  const up = flush === "top" ? 200 : 0, down = flush === "bottom" ? 200 : 0;
+  const hx = w / 2 + wide, hy = (h + up + down) / 2;
+  for (let j = 0; j < ch; j++) {
+    for (let i = 0; i < cw; i++) {
+      const px = (i + 0.5) / scale - w / 2, py = (j + 0.5) / scale + up - hy;
+      const qx = Math.abs(px) - hx + r, qy = Math.abs(py) - hy + r;
+      const mx = Math.max(qx, 0), my = Math.max(qy, 0), out = Math.hypot(mx, my);
+      const x = Math.min(1, Math.max(0, -(Math.min(Math.max(qx, qy), 0) + out - r) / bezel));
+      let nx = 0, ny = 0;
+      if (out > 0) { nx = (mx / out) * Math.sign(px); ny = (my / out) * Math.sign(py); }
+      else if (qx > qy) nx = Math.sign(px);
+      else ny = Math.sign(py);
+      const q = 1 - x;
+      const bend = Math.min(1, (q * q * q) / Math.max(1 - q ** 4, 1e-3) ** 0.75 / 2.2);
+      const at = (j * cw + i) * 4;
+      image.data[at] = 128 - nx * bend * 127;
+      image.data[at + 1] = 128 - ny * bend * 127;
+      image.data[at + 2] = 128;
+      image.data[at + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas.toDataURL();
+}
+
+function filterFor(w, h, r, flush) {
+  const key = [w, h, r, flush].join();
+  const had = filters.get(key);
+  if (had) return had.id;
+  const thick = Math.min(1, Math.max(0, (Math.min(w, h) - 40) / 200));
+  const bezel = Math.max(4, Math.min(Math.min(w, h) / 2, 12 + 14 * thick));
+  if (!sheet) {
+    sheet = document.createElementNS(SVG, "svg");
+    sheet.setAttribute("aria-hidden", "true");
+    sheet.setAttribute("width", "0");
+    sheet.setAttribute("height", "0");
+    sheet.style.position = "absolute";
+    document.body.append(sheet);
+  }
+  const node = document.createElementNS(SVG, "filter");
+  const id = `lens-${++count}`;
+  const set = (el, all) => { for (const [k, v] of Object.entries(all)) el.setAttribute(k, v); return el; };
+  const box = { x: 0, y: 0, width: w, height: h };
+  set(node, { id, ...box, filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" });
+  node.append(
+    set(document.createElementNS(SVG, "feImage"), { href: bendMap(w, h, r, bezel, flush), ...box, preserveAspectRatio: "none", result: "bend" }),
+    set(document.createElementNS(SVG, "feDisplacementMap"), {
+      in: "SourceGraphic", in2: "bend", scale: 34 + 40 * thick, xChannelSelector: "R", yChannelSelector: "G",
+    }),
+  );
+  sheet.append(node);
+  filters.set(key, { id, node });
+  return id;
+}
+
+function createLens(list) {
+  const items = new Map(); // element to { under, id }
+  const waiting = new Set();
+  let queued = 0, rescan = true, on = false;
+
+  const queue = () => { queued ||= requestAnimationFrame(work); };
+  const sizes = new ResizeObserver((seen) => { seen.forEach((s) => waiting.add(s.target)); queue(); });
+
+  function fit(el) {
+    const it = items.get(el);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (!it || !w || !h) return;
+    const large = w >= LARGE && h >= LARGE;
+    el.setAttribute("data-lens", ["on", large && "large", it.under && "under"].filter(Boolean).join(" "));
+    if (!BENDS) return;
+    const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+    const box = el.getBoundingClientRect();
+    const flush = r === 0 && w >= innerWidth - 20 ? (box.top + h / 2 > innerHeight / 2 ? "bottom" : "top") : "";
+    it.id = filterFor(w, h, Math.round(r), flush);
+    el.style.setProperty("--lens-bend", `url(#${it.id})`);
+  }
+
+  function drop(el) {
+    el.removeAttribute("data-lens");
+    el.style.removeProperty("--lens-bend");
+  }
+
+  function work() {
+    queued = 0;
+    if (!on) return;
+    if (rescan) {
+      rescan = false;
+      const found = new Map();
+      for (const spec of list) {
+        const { select, under = false } = typeof spec === "string" ? { select: spec } : spec;
+        document.querySelectorAll(select).forEach((el) => found.set(el, under));
+      }
+      for (const el of items.keys()) {
+        if (found.has(el)) continue;
+        items.delete(el);
+        sizes.unobserve(el);
+        drop(el);
+      }
+      for (const [el, under] of found) {
+        if (items.has(el)) continue;
+        items.set(el, { under, id: "" });
+        sizes.observe(el); // calls back at once, which fits it
+      }
+    }
+    waiting.forEach(fit);
+    waiting.clear();
+    if (filters.size > 80) {
+      const used = new Set([...items.values()].map((it) => it.id));
+      for (const [key, f] of filters) if (!used.has(f.id)) { f.node.remove(); filters.delete(key); }
+    }
+  }
+
+  new MutationObserver((changes) => {
+    if (changes.some((m) => [...m.addedNodes, ...m.removedNodes].some((n) => n.nodeType === 1))) { rescan = true; queue(); }
+  }).observe(document.body, { childList: true, subtree: true });
+
+  return (want) => {
+    on = want;
+    if (on) items.forEach((_, el) => waiting.add(el));
+    else items.forEach((_, el) => drop(el));
+    rescan = true;
+    queue();
+  };
+}
+
+/* ---- starting it ---- */
+
+const match = (query) => matchMedia(query);
+
+// lens    selectors of what is glass, or { select, under: true } for a bar
+//         that has menus inside it
+// shapes  false for a page with a background of its own
+// chosen  for an app with a quality setting of its own: { get, on }
+export function startGlass({ lens, shapes = true, chosen = null }) {
+  const clearer = [match("(prefers-reduced-transparency: reduce)"), match("(forced-colors: active)")];
+  const setLens = createLens(lens);
+  const get = chosen?.get ?? getQuality;
+  let drawn = false, slowed = false;
+
+  function follow() {
+    const on = get() !== "low" && !slowed && !clearer.some((q) => q.matches);
+    if (on && shapes && !drawn) {
+      drawn = true;
+      createShapes();
+    }
+    document.documentElement.classList.toggle("liquid-glass", on);
+    setLens(on);
+  }
+
+  // Two seconds of scrolling under about 25 frames a second: plain glass for
+  // the rest of the visit. Choosing High again tries again.
+  let last = 0, slow = 0, slowFor = 0, until = 0, timing = 0;
+  function time(now) {
+    const gap = last ? now - last : 16;
+    last = now;
+    if (gap < 1000) {
+      slow += (gap - slow) * 0.05;
+      slowFor = slow > 40 ? slowFor + gap : 0;
+    }
+    if (slowFor > 2000) {
+      slowed = true;
+      follow();
+    }
+    timing = now < until && !slowed ? requestAnimationFrame(time) : 0;
+  }
+  addEventListener("scroll", () => {
+    if (slowed || !document.documentElement.classList.contains("liquid-glass")) return;
+    until = performance.now() + 200;
+    if (!timing) { last = 0; timing = requestAnimationFrame(time); }
+  }, { passive: true, capture: true });
+
+  const changed = () => { slowed = false; slow = slowFor = 0; follow(); };
+  if (chosen) chosen.on(changed);
+  else {
+    bindQuality();
+    onQuality(changed);
+  }
+  clearer.forEach((q) => q.addEventListener("change", follow));
+  follow();
+}
+```
+
+## 10. liquid-glass.js
 
 ```js
 // Liquid glass: panels drawn as a real refracting liquid, in WebGL2, with no
@@ -369,24 +764,15 @@ raise `cell` to 7.
 //   shapes     each glass element's box is read from the DOM and becomes a
 //              signed distance field; neighbours in a merge group melt
 //              together where they come close
-//   fluid      a shallow water simulation runs inside the shapes. Their
-//              edges are its walls. Pointers, presses and moving panels
-//              push it, and its waves bend the light and swell the edges
 //   optics     Snell refraction through a rounded bezel, colour fringing,
 //              frost, a rim light and a soft shadow
+//   touch      a pressed control swells and springs back, lit from inside
 //
 // While it draws, <html> has the class "liquid-glass" and each element it
 // draws has data-lg. Without WebGL2, or when it is turned off, neither is
 // true and the page's own CSS glass shows instead.
 
 const MAX_SHAPES = 12; // in one merge group
-const MAX_ALL = 32; // in one layer's fluid
-const MAX_SPLATS = 6;
-
-const STEP = 1 / 120; // seconds of fluid per step
-const MAX_STEPS = 4;
-const COURANT = 0.5; // cells a wave crosses per step; under 0.7 to be stable
-const CALM_MS = 3500; // the fluid stops this long after the last push
 const PAD = 44; // room round a shape for its shadow, CSS px
 
 const DEFAULTS = {
@@ -396,9 +782,9 @@ const DEFAULTS = {
   layers: [{ host: "body", select: "[data-glass]", z: 1 }],
   merge: [], // containers whose glass melts together
   mergeDistance: 14, // CSS px; shapes closer than half of this join up
-  cell: 5, // fluid cell, CSS px
   maxDpr: 2,
-  light: [-0.55, -0.83], // towards the light, y down
+  light: [0, -1], // towards the light, y down
+  shade: 0.7, // how strong the shadow is
   live: true, // the source changes every frame
   governor: true, // step down, then off, on a slow device
   onChange: () => {},
@@ -438,91 +824,15 @@ const COPY = `${HEAD}
 uniform sampler2D uTex;
 void main() { o = vec4(texture(uTex, vP / uView).rgb, 1.0); }`;
 
-// Where the liquid may be (r), and the push its container gives it (gb).
-const MASK = `${HEAD}${SDF}
-uniform int uN;
-uniform vec4 uRect[${MAX_ALL}];
-uniform vec4 uRad[${MAX_ALL}];
-uniform vec4 uPush[${MAX_ALL}];
-uniform float uCell;
-void main() {
-  float d = 1e5;
-  vec2 push = vec2(0.0);
-  for (int i = 0; i < uN; i++) {
-    float e = box(vP - uRect[i].xy, uRect[i].zw, uRad[i]);
-    if (e < d) { d = e; push = uPush[i].xy; }
-  }
-  float inside = clamp(0.5 - d / uCell, 0.0, 1.0);
-  o = vec4(inside, push * inside, 1.0);
-}`;
-
-// Shallow water on a staggered grid: x is height, y and z the flow through
-// each cell's right and bottom faces, as shares of the wave speed.
-const FLOW = `${HEAD}
-uniform sampler2D uState;
-uniform sampler2D uMask;
-uniform int uN;
-uniform vec4 uSplat[${MAX_SPLATS}];
-uniform vec2 uKick[${MAX_SPLATS}];
-void main() {
-  ivec2 at = ivec2(gl_FragCoord.xy);
-  ivec2 top = textureSize(uState, 0) - 1;
-  vec2 size = vec2(top + 1);
-  ivec2 r = min(at + ivec2(1, 0), top), b = min(at + ivec2(0, 1), top);
-  ivec2 l = max(at - ivec2(1, 0), ivec2(0)), t = max(at - ivec2(0, 1), ivec2(0));
-  vec4 here = texelFetch(uState, at, 0);
-  // Carried along by its own flow.
-  vec2 back = (gl_FragCoord.xy - here.yz * ${COURANT.toFixed(2)}) / size;
-  vec3 s = texture(uState, back).xyz;
-  vec2 around = 0.25 * (texelFetch(uState, r, 0).yz + texelFetch(uState, l, 0).yz
-    + texelFetch(uState, b, 0).yz + texelFetch(uState, t, 0).yz);
-  vec2 v = mix(s.yz, around, 0.03);
-  v -= ${COURANT.toFixed(2)} * vec2(texelFetch(uState, r, 0).x, texelFetch(uState, b, 0).x)
-    - ${COURANT.toFixed(2)} * here.x;
-  vec3 m = texelFetch(uMask, at, 0).xyz;
-  v += m.yz;
-  float h = s.x;
-  for (int i = 0; i < uN; i++) {
-    vec2 q = vP - uSplat[i].xy;
-    float g = exp(-dot(q, q) / (uSplat[i].z * uSplat[i].z));
-    h += uSplat[i].w * g;
-    v += uKick[i] * g;
-  }
-  // The shapes' edges are walls.
-  v *= min(vec2(texelFetch(uMask, r, 0).x, texelFetch(uMask, b, 0).x), m.x);
-  o = vec4(clamp(h, -1.0, 1.0), clamp(v, -1.0, 1.0), 1.0);
-}`;
-
-const HEIGHT = `${HEAD}
-uniform sampler2D uState;
-uniform sampler2D uMask;
-uniform float uKeep;
-void main() {
-  ivec2 at = ivec2(gl_FragCoord.xy);
-  ivec2 top = textureSize(uState, 0) - 1;
-  ivec2 r = min(at + ivec2(1, 0), top), b = min(at + ivec2(0, 1), top);
-  ivec2 l = max(at - ivec2(1, 0), ivec2(0)), t = max(at - ivec2(0, 1), ivec2(0));
-  vec4 s = texelFetch(uState, at, 0);
-  vec4 sl = texelFetch(uState, l, 0), st = texelFetch(uState, t, 0);
-  float div = s.y - (l.x == at.x ? 0.0 : sl.y) + s.z - (t.y == at.y ? 0.0 : st.z);
-  float h = (s.x - ${COURANT.toFixed(2)} * (1.0 + s.x) * div) * uKeep;
-  // Outside, the height next door, so the rim sees no false cliff.
-  float m = texelFetch(uMask, at, 0).x;
-  float beside = 0.25 * (sl.x + st.x + texelFetch(uState, r, 0).x + texelFetch(uState, b, 0).x);
-  o = vec4(mix(beside, h, step(0.5, m)), s.yz * uKeep, 1.0);
-}`;
-
 const GLASS = `${HEAD}${SDF}
 uniform sampler2D uBack;
-uniform sampler2D uState;
-uniform float uFluid;
 uniform float uPx;
 uniform float uScale;
 uniform int uN;
 uniform vec4 uRect[${MAX_SHAPES}];
 uniform vec4 uRad[${MAX_SHAPES}];
 uniform vec4 uTint[${MAX_SHAPES}];
-uniform vec4 uFx[${MAX_SHAPES}]; // alpha, bezel, frost, unused
+uniform vec4 uFx[${MAX_SHAPES}]; // alpha, bezel, frost, thickness
 uniform float uMerge;
 uniform vec2 uLight;
 uniform vec3 uTouch;
@@ -559,9 +869,6 @@ vec4 cubic(sampler2D s, vec2 uv, vec2 size, float lod) {
   return g0.y * (g0.x * textureLod(s, a, lod) + g1.x * textureLod(s, vec2(b.x, a.y), lod))
     + g1.y * (g0.x * textureLod(s, vec2(a.x, b.y), lod) + g1.x * textureLod(s, b, lod));
 }
-float height(vec2 p) {
-  return cubic(uState, p / uView, vec2(textureSize(uState, 0)), 0.0).x;
-}
 vec3 behind(vec2 p, float blur) {
   float lod = max(log2(max(blur * uScale, 1.0)), 0.0);
   vec2 uv = clamp(p / uView, 0.001, 0.999);
@@ -577,28 +884,14 @@ void main() {
   vec2 p = vP;
   Mat m;
   float d = map(p, m);
-
-  // The liquid's surface here: height, slope, and how it curves.
-  float h = 0.0, curve = 0.0;
-  vec2 wave = vec2(0.0);
-  if (uFluid > 0.0 && d < 10.0) {
-    const float e = 3.0;
-    float c = height(p), l = height(p - vec2(e, 0.0)), r = height(p + vec2(e, 0.0));
-    float t = height(p - vec2(0.0, e)), b = height(p + vec2(0.0, e));
-    h = c * uFluid;
-    wave = vec2(r - l, b - t) / (2.0 * e) * uFluid;
-    curve = (l + r + t + b - 4.0 * c) * uFluid;
-  }
-  d -= clamp(h * 22.0, -3.0, 3.0);
-
   float cover = clamp(0.5 - d * uPx, 0.0, 1.0) * m.fx.x;
 
   // The shadow it drops, outside its own edge only.
-  float shadow = 0.0;
+  float shadow = 0.0, shade = uShade * mix(0.7, 1.2, m.fx.w);
   if (cover < 1.0) {
     float s = dist(p - vec2(0.0, 7.0));
-    shadow = (1.0 - smoothstep(-14.0, 26.0, s)) * uShade;
-    shadow += exp(-max(d, 0.0) * 0.55) * uShade * 0.35;
+    shadow = (1.0 - smoothstep(-14.0, 26.0, s)) * shade;
+    shadow += exp(-max(d, 0.0) * 0.9) * uShade * 0.55;
     shadow *= m.fx.x;
   }
   if (cover <= 0.0) { o = vec4(0.0, 0.0, 0.0, shadow); return; }
@@ -618,9 +911,9 @@ void main() {
   }
 
   // Snell's law through that surface, then down through the glass.
-  vec3 n = normalize(vec3(g * slope - wave * 30.0, 1.0));
+  vec3 n = normalize(vec3(g * slope, 1.0));
   vec3 ray = refract(vec3(0.0, 0.0, -1.0), n, 1.0 / 1.5);
-  vec2 bend = ray.xy / -ray.z * bezel * (1.1 + rise);
+  vec2 bend = ray.xy / -ray.z * bezel * (1.1 + rise) * mix(0.85, 1.25, m.fx.w);
   float blur = m.fx.z * mix(0.12, 1.0, smoothstep(0.0, 0.9, x));
   vec3 col;
   float far = length(bend);
@@ -636,16 +929,15 @@ void main() {
   float tint = m.tint.a * mix(0.3, 1.0, smoothstep(0.0, 0.75, x));
   col = mix(col, m.tint.rgb, tint);
 
-  // Light: a sheen on the bezel, a thin bright rim on the sides facing the
-  // light and away from it, and the waves' own glints and caustics.
+  // Light: a sheen on the bezel, and a thin bright rim on the sides facing
+  // the light and away from it.
   float face = dot(g, uLight);
   float soft = 1.0 - 0.65 * m.tint.a;
   col += (1.0 - x) * (1.0 - x) * (max(face, 0.0) * 0.16 - max(-face, 0.0) * 0.07);
+  // A thin dark line just inside the bright one sets the edge off.
+  col -= exp(-pow((d + 3.0) / 1.2, 2.0)) * 0.09;
   float rim = exp(-pow((d + 0.9) / 0.85, 2.0));
   col += rim * (0.16 + 0.75 * face * face * (face > 0.0 ? 1.0 : 0.6));
-  float glint = dot(wave, -uLight) * 34.0;
-  col += (pow(clamp(glint, 0.0, 1.0), 2.0) * 0.55 - clamp(-glint, 0.0, 1.0) * 0.1) * soft;
-  col += clamp(-curve * 2.4, -0.1, 0.25) * soft;
 
   // Lit from inside where it is pressed.
   vec2 away = p - uTouch.xy;
@@ -739,7 +1031,7 @@ export function createLiquidGlass(options = {}) {
   let level = 0; // how far the governor has stepped down
   let W = 1, H = 1, dpr = 1;
   let last = 0, slow = 0, slowFor = 0, loop = 0;
-  let rescan = true, dirty = true, busyUntil = 0, sinceMeasure = 0;
+  let rescan = true, dirty = true, stale = true, busyUntil = 0, sinceMeasure = 0;
   const touch = { x: 0, y: 0, power: 0, target: 0 };
   let pressed = null;
 
@@ -749,10 +1041,6 @@ export function createLiquidGlass(options = {}) {
     canvas: i === 0 ? canvas : null,
     items: new Map(), // element to its shape
     shapes: [], // the ones showing
-    sim: null,
-    splats: [],
-    calmAt: 0,
-    debt: 0,
   })).filter((l) => l.host);
 
   /* -- reading the page -- */
@@ -765,7 +1053,7 @@ export function createLiquidGlass(options = {}) {
     return {
       el, chain, css: chain[0], group: box, press: 0, pressV: 0, seen: false,
       control: el.matches("button, a, [role=button]"),
-      x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, ax: 0, ay: 0, alpha: 1, radii: [0, 0, 0, 0], tint: [0, 0, 0, 0], frost: 0,
+      x: 0, y: 0, w: 0, h: 0, alpha: 1, radii: [0, 0, 0, 0], tint: [0, 0, 0, 0], frost: 0,
     };
   }
 
@@ -794,7 +1082,9 @@ export function createLiquidGlass(options = {}) {
       layer.shapes = [];
       for (const s of layer.items.values()) {
         const r = s.el.getBoundingClientRect();
-        const gone = r.width < 1 || r.height < 1 || s.css.visibility === "hidden";
+        // Off screen counts as gone, so a long page pays for what shows.
+        const gone = r.width < 1 || r.height < 1 || s.css.visibility === "hidden"
+          || r.bottom < -PAD || r.top > H + PAD || r.right < -PAD || r.left > W + PAD;
         let alpha = gone ? 0 : 1;
         for (const css of gone ? [] : s.chain) alpha *= Number(css.opacity);
         if (alpha < 0.01) {
@@ -803,13 +1093,8 @@ export function createLiquidGlass(options = {}) {
           continue;
         }
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
-        const vx = s.seen ? x - s.x : 0, vy = s.seen ? y - s.y : 0;
-        if (!s.seen || vx || vy || r.width !== s.w || r.height !== s.h || alpha !== s.alpha) moved = true;
-        // A container that speeds up leaves its liquid behind.
-        s.ax = s.vx - vx;
-        s.ay = s.vy - vy;
-        Object.assign(s, { x, y, w: r.width, h: r.height, vx, vy, alpha, seen: true });
-        if (Math.abs(s.ax) + Math.abs(s.ay) > 0.4) wake(layer);
+        if (!s.seen || x !== s.x || y !== s.y || r.width !== s.w || r.height !== s.h || alpha !== s.alpha) moved = true;
+        Object.assign(s, { x, y, w: r.width, h: r.height, alpha, seen: true });
         const c = s.css;
         s.radii = [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius]
           .map((v) => corner(v, r.width, r.height));
@@ -819,7 +1104,11 @@ export function createLiquidGlass(options = {}) {
           s.tint = colour(look);
           moved = true;
         }
-        s.frost = Number(c.getPropertyValue("--lg-frost")) || 0;
+        const frost = Number(c.getPropertyValue("--lg-frost")) || 0;
+        if (frost !== s.frost) {
+          s.frost = frost;
+          moved = true;
+        }
         layer.shapes.push(s);
       }
     }
@@ -841,24 +1130,12 @@ export function createLiquidGlass(options = {}) {
     return moved;
   }
 
-  /* -- pushing the liquid -- */
-
-  function wake(layer) {
-    if (still.matches || !tools?.float) return;
-    layer.calmAt = performance.now() + CALM_MS;
-  }
-
-  function push(layer, x, y, radius, lift, vx = 0, vy = 0) {
-    if (still.matches || !tools?.float) return;
-    if (layer.splats.length >= MAX_SPLATS) layer.splats.shift();
-    layer.splats.push([x, y, radius, lift, vx, vy]);
-    wake(layer);
-  }
+  /* -- touch -- */
 
   function under(x, y) {
     for (let i = layers.length - 1; i >= 0; i--) {
       for (const s of layers[i].shapes) {
-        if (Math.abs(x - s.x) <= s.w / 2 && Math.abs(y - s.y) <= s.h / 2) return { layer: layers[i], s };
+        if (Math.abs(x - s.x) <= s.w / 2 && Math.abs(y - s.y) <= s.h / 2) return s;
       }
       if (layers[i].blocks && layers[i].shapes.length) return null;
     }
@@ -866,27 +1143,17 @@ export function createLiquidGlass(options = {}) {
   }
 
   const onMove = (e) => {
-    if (!active) return;
-    const hit = under(e.clientX, e.clientY);
-    if (pressed || touch.target) Object.assign(touch, { x: e.clientX, y: e.clientY });
-    if (!hit) return;
-    const limit = (v) => Math.max(-0.35, Math.min(0.35, v * 0.028));
-    push(hit.layer, e.clientX, e.clientY, 15, -0.05, limit(e.movementX || 0), limit(e.movementY || 0));
+    if (active && touch.target) Object.assign(touch, { x: e.clientX, y: e.clientY });
   };
   const onDown = (e) => {
     if (!active) return;
     const hit = under(e.clientX, e.clientY);
     if (!hit) return;
-    push(hit.layer, e.clientX, e.clientY, 16, -0.8);
     Object.assign(touch, { x: e.clientX, y: e.clientY, target: 1 });
-    if (hit.s.control) pressed = hit.s;
+    if (hit.control) pressed = hit;
     stir();
   };
   const onUp = () => {
-    if (touch.target) {
-      const hit = under(touch.x, touch.y);
-      if (hit) push(hit.layer, touch.x, touch.y, 16, 0.4);
-    }
     touch.target = 0;
     pressed = null;
   };
@@ -905,27 +1172,24 @@ export function createLiquidGlass(options = {}) {
     [window, "pointermove", onMove], [window, "pointerdown", onDown], [window, "pointerup", onUp],
     [window, "pointercancel", onUp], [window, "resize", stir], [window, "scroll", stir],
     [document, "transitionrun", stir], [document, "transitionend", stir], [document, "animationstart", stir],
+    [document, "pointerover", stir], [document, "focusin", stir],
   ];
+  // Captured, since a scroll inside the page does not bubble.
+  const listen = { passive: true, capture: true };
 
   /* -- GPU resources -- */
 
   function build() {
-    // WebGL2 can always filter half floats, but not always draw to them.
-    const float = Boolean(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
     gl.bindVertexArray(gl.createVertexArray());
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     tools = {
-      float,
       copy: program(gl, COPY),
       glass: program(gl, GLASS),
-      mask: float && program(gl, MASK),
-      flow: float && program(gl, FLOW),
-      height: float && program(gl, HEIGHT),
       source: null, sourceW: 0, sourceH: 0,
       back: null,
+      laid: false, // back holds the picture alone
     };
-    layers.forEach((l) => { l.sim = null; });
   }
 
   function size() {
@@ -942,14 +1206,8 @@ export function createLiquidGlass(options = {}) {
     const bw = Math.round(W * scale), bh = Math.round(H * scale);
     free(gl, tools.back);
     tools.back = texture(gl, bw, bh, gl.RGBA8, gl.LINEAR, Math.floor(Math.log2(Math.max(bw, bh))) + 1);
-    for (const l of layers) dropSim(l);
+    tools.laid = false;
     dirty = true;
-  }
-
-  function dropSim(layer) {
-    if (!layer.sim) return;
-    [layer.sim.a, layer.sim.b, layer.sim.mask].forEach((t) => free(gl, t));
-    layer.sim = null;
   }
 
   function draw(tool, target, w, h, set, bounds = [0, 0, W, H]) {
@@ -969,56 +1227,7 @@ export function createLiquidGlass(options = {}) {
     gl.uniform1i(at, unit);
   }
 
-  /* -- the fluid -- */
-
   const box4 = (s) => [s.x, s.y, s.w / 2 + s.press, s.h / 2 + s.press];
-
-  function flow(layer, now, dt) {
-    if (now > layer.calmAt) {
-      dropSim(layer);
-      layer.splats = [];
-      return;
-    }
-    const w = Math.ceil(W / opt.cell), h = Math.ceil(H / opt.cell);
-    if (!layer.sim) {
-      const make = () => texture(gl, w, h, gl.RGBA16F, gl.LINEAR);
-      layer.sim = { a: make(), b: make(), mask: make() };
-      layer.debt = STEP;
-    }
-    const sim = layer.sim;
-    layer.debt = Math.min(layer.debt + dt, STEP * MAX_STEPS);
-    const steps = Math.floor(layer.debt / STEP);
-    if (!steps) return;
-    layer.debt -= steps * STEP;
-
-    gl.disable(gl.BLEND);
-    const all = layer.shapes.slice(0, MAX_ALL);
-    const limit = (v) => Math.max(-0.12, Math.min(0.12, v * 0.02)) / steps;
-    draw(tools.mask, sim.mask.fbo, w, h, (at) => {
-      gl.uniform1i(at.uN, all.length);
-      gl.uniform1f(at.uCell, opt.cell);
-      gl.uniform4fv(at.uRect, all.flatMap(box4));
-      gl.uniform4fv(at.uRad, all.flatMap((s) => s.radii));
-      gl.uniform4fv(at.uPush, all.flatMap((s) => [limit(s.ax), limit(s.ay), 0, 0]));
-    });
-    for (let i = 0; i < steps; i++) {
-      const splats = i === 0 ? layer.splats : [];
-      draw(tools.flow, sim.b.fbo, w, h, (at) => {
-        bind(0, sim.a.tex, at.uState);
-        bind(1, sim.mask.tex, at.uMask);
-        gl.uniform1i(at.uN, splats.length);
-        if (!splats.length) return;
-        gl.uniform4fv(at.uSplat, splats.flatMap((s) => s.slice(0, 4)));
-        gl.uniform2fv(at.uKick, splats.flatMap((s) => s.slice(4)));
-      });
-      draw(tools.height, sim.a.fbo, w, h, (at) => {
-        bind(0, sim.b.tex, at.uState);
-        bind(1, sim.mask.tex, at.uMask);
-        gl.uniform1f(at.uKeep, Math.exp(-STEP * 1.4));
-      });
-    }
-    layer.splats = [];
-  }
 
   /* -- drawing -- */
 
@@ -1035,10 +1244,17 @@ export function createLiquidGlass(options = {}) {
     }
     gl.bindTexture(gl.TEXTURE_2D, tools.source.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    tools.laid = false;
+    return true;
+  }
+
+  // The picture into the texture the glass bends.
+  function lay() {
+    if (tools.laid) return;
     gl.disable(gl.BLEND);
     draw(tools.copy, tools.back.fbo, tools.back.w, tools.back.h, (at) => bind(0, tools.source.tex, at.uTex));
     mips();
-    return true;
+    tools.laid = true;
   }
 
   function mips() {
@@ -1060,7 +1276,6 @@ export function createLiquidGlass(options = {}) {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const dark = getComputedStyle(root).colorScheme.includes("dark");
-    const fluid = layer.sim ? Math.min(1, (layer.calmAt - performance.now()) / 500) : 0;
     const length = Math.hypot(...opt.light) || 1;
     const picture = target ? tools.under.tex : tools.back.tex;
     for (const list of groups(layer)) {
@@ -1073,8 +1288,6 @@ export function createLiquidGlass(options = {}) {
       }
       draw(tools.glass, target, w, h, (at) => {
         bind(0, picture, at.uBack);
-        bind(1, layer.sim ? layer.sim.a.tex : picture, at.uState);
-        gl.uniform1f(at.uFluid, Math.max(0, fluid));
         gl.uniform1f(at.uPx, w / W);
         gl.uniform1f(at.uScale, tools.back.w / W);
         gl.uniform1i(at.uN, list.length);
@@ -1083,13 +1296,13 @@ export function createLiquidGlass(options = {}) {
         gl.uniform4fv(at.uTint, list.flatMap((s) => s.tint));
         gl.uniform4fv(at.uFx, list.flatMap((s) => {
           const half = Math.min(s.w, s.h) / 2;
-          return [s.alpha, Math.min(half, Math.max(10, Math.min(24, Math.max(...s.radii)))), s.frost, 0];
+          return [s.alpha, Math.min(half, Math.max(10, Math.min(24, Math.max(...s.radii)))), s.frost, Math.min(1, Math.max(0, (half - 24) / 120))];
         }));
         gl.uniform1f(at.uMerge, list.length > 1 ? opt.mergeDistance : 0);
         gl.uniform2f(at.uLight, opt.light[0] / length, opt.light[1] / length);
         gl.uniform3f(at.uTouch, touch.x, touch.y, touch.power);
-        gl.uniform1f(at.uFringe, level > 0 ? 0 : 0.07);
-        gl.uniform1f(at.uShade, dark ? 0.34 : 0.17);
+        gl.uniform1f(at.uFringe, level > 0 ? 0 : 0.035);
+        gl.uniform1f(at.uShade, (dark ? 0.34 : 0.17) * opt.shade);
       }, bounds);
     }
   }
@@ -1109,6 +1322,7 @@ export function createLiquidGlass(options = {}) {
     gl.generateMipmap(gl.TEXTURE_2D);
     paint(layer, back.fbo, back.w, back.h);
     mips();
+    tools.laid = false;
   }
 
   function sheet(layer) {
@@ -1153,14 +1367,17 @@ export function createLiquidGlass(options = {}) {
       }
       touch.power += (touch.target - touch.power) * Math.min(1, dt * 12);
       const lit = touch.power > 0.01;
-      const wet = layers.some((l) => now < l.calmAt || l.sim);
-      if (active && !opt.live && !moved && !lit && !wet && !dirty) return;
+      if (active && !opt.live && !moved && !lit && !dirty) return;
 
       const picture = opt.source();
-      if (!picture || !upload(picture)) return;
+      if (!picture) return;
+      // A still picture is copied in once, not every time a panel moves.
+      if (opt.live || stale || !tools.source) {
+        if (!upload(picture)) return;
+        stale = false;
+      }
+      lay();
       dirty = false;
-
-      for (const l of layers) if (l.shapes.length) flow(l, now, dt);
 
       const above = layers.slice(1).filter((l) => l.shapes.length);
       if (above.length) {
@@ -1174,7 +1391,7 @@ export function createLiquidGlass(options = {}) {
           l.ink.drawImage(canvas, 0, 0);
           if (i < above.length - 1) bake(l);
         });
-        upload(picture);
+        lay();
       }
       clear();
       paint(layers[0], null, canvas.width, canvas.height);
@@ -1227,7 +1444,7 @@ export function createLiquidGlass(options = {}) {
     layers[0].host.prepend(canvas);
     mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
     mutations.observe(root, { attributes: true });
-    events.forEach(([on, type, fn]) => on.addEventListener(type, fn, { passive: true }));
+    events.forEach(([on, type, fn]) => on.addEventListener(type, fn, listen));
   }
 
   return {
@@ -1239,16 +1456,11 @@ export function createLiquidGlass(options = {}) {
       loop ||= requestAnimationFrame(tick);
     },
     // The source changed, where live is false.
-    invalidate() { dirty = true; },
+    invalidate() { dirty = stale = true; },
     setEnabled(on) { wanted = Boolean(on); },
-    // A drop landing on the glass at a point: power from -1 to 1.
-    splash(x, y, power = 0.5, radius = 14) {
-      const hit = active && under(x, y);
-      if (hit) push(hit.layer, x, y, radius, power);
-    },
     destroy() {
       cancelAnimationFrame(loop);
-      events.forEach(([on, type, fn]) => on.removeEventListener(type, fn));
+      events.forEach(([on, type, fn]) => on.removeEventListener(type, fn, listen));
       mutations.disconnect();
       sizes.disconnect();
       wanted = false;
@@ -1260,37 +1472,40 @@ export function createLiquidGlass(options = {}) {
 }
 ```
 
-## 10. What goes wrong
+## 11. What goes wrong
 
 | What you see | Why |
 | --- | --- |
-| The glass is black | `frame()` ran in a later task than the drawing. Section 5.1 |
-| Labels are missing | The element stacks under the canvas. Section 5.3 |
-| The text of a lower panel shows through a dialog | The dialog needs its own layer |
-| The picture in the glass is out of step with the page | The source does not cover the viewport, or is fitted another way |
-| Content under the glass has vanished | It is DOM, and the glass cannot see DOM. Section 1 |
-| It looks like plain blur | Too much frost or tint, or nothing behind it worth bending |
-| It turned off by itself | Look for the console's warning, then a cross-origin source, then the governor |
+| A bar is tinted but nothing behind it shows or bends | An ancestor hides the page from it. Section 5.1 |
+| A menu inside a bar is flat | The bar needs `under: true` |
+| It is frosted and does not bend | The browser is not Chromium, or Graphics is on Low |
+| No shapes behind the page | `html` has a background colour, or `body` has a `z-index`, `transform` or `filter` |
+| A sticky bar scrolls away with the page | `body` has `height: 100%`, so it ends there. Use `min-height` |
+| The canvas glass is black | `frame()` ran in a later task than the drawing. Section 5.3 |
+| Labels are missing over a canvas | The element stacks under the glass canvas. Section 5.3 |
+| Content under the canvas glass has vanished | It is DOM. Use the lens there |
 | Two rims, one inside the other | Another rule with `!important` is still drawing a border or a shadow |
 
 Software rendering, in a headless browser or a virtual machine, is slow enough
-for the governor to turn the glass off. Set `governor: false` in automated
-screenshots.
+for the governor to turn the canvas glass off. Set `governor: false` in
+automated screenshots.
 
-## 11. Checklist
+## 12. Checklist
 
-- [ ] The picture bends inside each rim, and is steady in the middle.
-- [ ] A press makes a ring that spreads, bounces off the edges and bulges them.
-- [ ] Dragging a pointer across a panel leaves a wake.
-- [ ] Grouped controls are separate at rest, and join when they come close.
+- [ ] Only bars, menus, trays, floating controls and dialogs are glass. Cards
+      are plain.
+- [ ] No glass inside glass, but for a menu that hangs from a bar.
+- [ ] In Chrome, the page bends at the edge of every bar as it scrolls under.
+- [ ] In Safari and Firefox, the same bars are frosted with a lit top edge.
+- [ ] The background shapes are few and far apart, on a phone too.
+- [ ] A pressed control flexes and springs back. Nothing ripples.
 - [ ] Every label is there, sharp, selectable where it was, and in tab order.
 - [ ] Focus outlines still show.
-- [ ] A dialog over a panel shows none of the panel's text through it.
-- [ ] Text passes contrast over the brightest and the darkest picture, in light
+- [ ] Text passes contrast over the brightest and the darkest content, in light
       and dark mode.
-- [ ] Reduced motion stops the ripples. Reduced transparency and forced colours
+- [ ] Graphics Low brings the CSS glass back at once, High the liquid, and the
+      choice is there after a reload.
+- [ ] Reduced motion stops the flexing. Reduced transparency and forced colours
       bring the CSS glass back.
-- [ ] With WebGL off, the site looks as it did before.
-- [ ] Resizing and rotating keep the glass on its elements.
-- [ ] With `live: false`, nothing is drawn while nothing moves.
+- [ ] Resizing and rotating keep the glass fitted to its elements.
 - [ ] It has been tried on a mid-range phone, not on a desktop alone.
